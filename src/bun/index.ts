@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Scheduler } from "./scheduler";
 import { Store } from "./store";
 import { ReminderWindows } from "./reminder";
-import { validateKind } from "../shared/model";
+import { SoundPlayer } from "./sounds";
 import type { Snapshot } from "../shared/model";
 import type { ConsoleRPC } from "../shared/rpc";
 
@@ -12,75 +12,69 @@ const scheduler = new Scheduler(store.settings);
 let runtimeError: string | null = null;
 let mainWindow: BrowserWindow<ReturnType<typeof BrowserView.defineRPC<ConsoleRPC>>> | null = null;
 let quitting = false;
-const snapshot = (): Snapshot => ({ settings: { ...store.settings }, running: scheduler.running,
-  ...scheduler.remaining(), stats: { ...store.stats }, error: runtimeError || store.error });
+const snapshot = (): Snapshot => ({ settings: structuredClone(store.settings), running: scheduler.running,
+  remaining: scheduler.remaining(), stats: { ...store.stats }, error: runtimeError || store.error });
 function broadcast() { void mainWindow?.webview.rpc?.send.stateChanged(snapshot()); }
-const reminders = new ReminderWindows((kind, isTest) => {
-  if (!isTest) store.record(kind);
+function reportError(message: string) { runtimeError = message; broadcast(); }
+const sound = new SoundPlayer(reportError);
+const preview = new SoundPlayer(reportError);
+const reminders = new ReminderWindows((id, isTest) => {
+  preview.stop();
+  if (!isTest) store.record(id);
   broadcast();
-}, message => { runtimeError = message; broadcast(); });
+}, reportError, sound);
 
 function togglePause() {
   scheduler.toggle();
   if (!scheduler.running) reminders.closeAll();
   updateTray(); broadcast(); return snapshot();
 }
-function testReminder(kind: unknown) {
-  runtimeError = null;
-  return reminders.show(validateKind(kind), store.settings.sound, true);
-}
-function openMain(page: "console" | "settings" = "console") {
-  if (mainWindow) {
-    mainWindow.unminimize(); mainWindow.show();
-    void mainWindow.webview.rpc?.send.navigate(page);
-    return;
-  }
+function openMain() {
+  if (mainWindow) { mainWindow.unminimize(); mainWindow.show(); mainWindow.activate(); return; }
   const rpc = BrowserView.defineRPC<ConsoleRPC>({ handlers: { requests: {
     getState: () => snapshot(),
     saveSettings: input => {
       store.saveSettings(input);
       scheduler.update(store.settings);
+      reminders.synchronize(store.settings.reminders);
       runtimeError = null;
       broadcast(); return snapshot();
     },
     togglePause,
-    testReminder: ({ kind }) => testReminder(kind),
+    testReminder: ({ id }) => {
+      const reminder = store.settings.reminders.find(r => r.id === id);
+      if (!reminder) throw new Error("提醒不存在");
+      preview.stop(); runtimeError = null;
+      return reminders.show(reminder, true);
+    },
+    previewSound: ({ sound: value }) => { runtimeError = null; return preview.play(value); },
+    stopPreview: () => { preview.stop(); return true; },
   } } });
   mainWindow = new BrowserWindow({
-    title: "StandUp", url: `views://mainview/index.html${page === "settings" ? "#settings" : ""}`, frame: { width: 1080, height: 760 },
+    title: "StandUp", url: "views://mainview/index.html", frame: { width: 850, height: 640 },
     renderer: "native", titleBarStyle: "hiddenInset", rpc,
     allowedProtocols: { views: true, appData: false },
   });
-  mainWindow.on("close", () => { mainWindow = null; });
+  mainWindow.on("close", () => { preview.stop(); mainWindow = null; });
 }
-const tray = new Tray({ title: "SU" });
+const tray = new Tray({ title: "ST" });
 function updateTray() {
   tray.setMenu([
-    { type: "normal", label: "打开控制台", action: "open" },
-    { type: "normal", label: "提醒设置…", action: "settings" },
-    { type: "divider" },
-    { type: "normal", label: scheduler.running ? "暂停提醒" : "继续提醒", action: "pause" },
-    { type: "normal", label: "测试起身提醒", action: "test-stand" },
-    { type: "normal", label: "测试喝水提醒", action: "test-water" },
-    { type: "divider" },
-    { type: "normal", label: "退出 StandUp", action: "quit" },
+    { type: "normal", label: "设置", action: "settings" },
+    { type: "normal", label: scheduler.running ? "暂停" : "继续", action: "pause" },
+    { type: "normal", label: "退出", action: "quit" },
   ]);
 }
 function menuAction(event: unknown) {
   const action = (event as { data: { action: string } }).data.action;
-  if (action === "open") openMain();
-  else if (action === "settings") openMain("settings");
+  if (action === "settings") openMain();
   else if (action === "pause") togglePause();
-  else if (action === "test-stand") testReminder("stand");
-  else if (action === "test-water") testReminder("water");
   else if (action === "quit") Utils.quit();
 }
 tray.on("tray-clicked", menuAction);
 ApplicationMenu.setApplicationMenu([
   { label: "StandUp", submenu: [
-    { label: "打开控制台", action: "open", accelerator: "CommandOrControl+1" },
-    { label: "提醒设置…", action: "settings", accelerator: "CommandOrControl+," },
-    { type: "divider" },
+    { label: "设置…", action: "settings", accelerator: "CommandOrControl+," },
     { label: "隐藏 StandUp", role: "hide" },
     { label: "退出 StandUp", action: "quit", accelerator: "CommandOrControl+Q" },
   ] },
@@ -88,14 +82,16 @@ ApplicationMenu.setApplicationMenu([
     { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
 ]);
 ApplicationMenu.on("application-menu-clicked", menuAction);
-Electrobun.events.on("reopen", () => openMain());
+Electrobun.events.on("reopen", openMain);
 const tick = setInterval(() => {
   if (quitting) return;
   store.rollover();
-  const kind = scheduler.tick();
-  if (kind) { runtimeError = null; reminders.show(kind, store.settings.sound); }
+  const ids = scheduler.tick();
+  if (ids) {
+    runtimeError = null;
+    reminders.schedule(store.settings.reminders.filter(r => ids.includes(r.id)));
+  }
   broadcast();
 }, 1000);
-Electrobun.events.on("before-quit", () => { quitting = true; clearInterval(tick); reminders.closeAll(); });
-updateTray();
-openMain();
+Electrobun.events.on("before-quit", () => { quitting = true; clearInterval(tick); reminders.closeAll(); preview.stop(); });
+updateTray(); openMain();

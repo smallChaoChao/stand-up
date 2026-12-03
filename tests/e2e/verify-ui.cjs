@@ -1,200 +1,256 @@
-/**
- * Build-artifact UI verification with a mocked Electrobun host bridge.
- *
- * Prerequisites:
- *   1. hutch electrobun build --env=dev
- *   2. Playwright plus a Chromium binary available in the environment
- *      (set PLAYWRIGHT_CHROMIUM to override the executable path).
- *
- * Run: bun run test:e2e
- */
+/** Verify the bundled UI using a mocked native RPC bridge. Native window/audio checks remain separate. */
 const { chromium } = require("playwright");
 const { createServer } = require("node:http");
 const { existsSync, readdirSync, mkdirSync, readFileSync } = require("node:fs");
 const path = require("node:path");
 const assert = require("node:assert/strict");
-
-const repoRoot = path.resolve(__dirname, "..", "..");
-const PORT = Number(process.env.E2E_PORT || 0);
+const repoRoot = path.resolve(__dirname, "../..");
 const screenshotDir = path.join(__dirname, "screenshots");
-
 function resolveAppRoot() {
+  if (process.env.E2E_APP_ROOT) return path.resolve(process.env.E2E_APP_ROOT);
   const buildDir = path.join(repoRoot, "build");
-  const candidates = [];
-  if (existsSync(buildDir)) {
-    for (const platform of readdirSync(buildDir, { withFileTypes: true })) {
-      if (!platform.isDirectory() || !platform.name.startsWith("dev-")) continue;
-      for (const entry of readdirSync(path.join(buildDir, platform.name), { withFileTypes: true })) {
-        if (!entry.isDirectory()) continue;
-        const packageRoot = path.join(buildDir, platform.name, entry.name);
-        for (const parts of [["Resources", "app"], ["Contents", "Resources", "app"]]) {
-          const app = path.join(packageRoot, ...parts);
-          if (existsSync(path.join(app, "views"))) candidates.push(app);
-        }
+  for (const platform of readdirSync(buildDir)) {
+    if (!platform.startsWith("dev-")) continue;
+    for (const entry of readdirSync(path.join(buildDir, platform))) {
+      for (const parts of [["Contents", "Resources", "app"], ["Resources", "app"]]) {
+        const app = path.join(buildDir, platform, entry, ...parts);
+        if (existsSync(path.join(app, "views"))) return app;
       }
     }
   }
-  if (!candidates.length) throw new Error("No built app found under build/. Run: hutch electrobun build --env=dev");
-  return candidates[0];
+  throw new Error("Build a dev app first: hutch electrobun build --env=dev");
 }
-
-function resolveChromium() {
-  const override = process.env.PLAYWRIGHT_CHROMIUM;
-  if (override && existsSync(override)) return override;
-  if (existsSync("/usr/local/bin/chromium")) return "/usr/local/bin/chromium";
-  return chromium.executablePath();
-}
-
 const root = resolveAppRoot();
 const server = createServer((request, response) => {
   try {
     const pathname = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
-    const file = path.resolve(root, `.${pathname}`);
+    const file = path.resolve(root, "." + pathname);
     if (!file.startsWith(root + path.sep)) { response.writeHead(403).end(); return; }
-    const mime = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css" };
+    const mime = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".wav": "audio/wav" };
     const data = readFileSync(file);
     response.writeHead(200, { "Content-Type": mime[path.extname(file)] || "application/octet-stream" });
     response.end(data);
   } catch { response.writeHead(404).end(); }
 });
-let base;
-
-function bridge({ mode }) {
+function bridge({ mode, reminderId = "stand", background }) {
   window.__electrobun = {};
   window.testRequests = [];
-  const state = {
-    settings: { standEveryMin: 45, waterEveryMin: 60, sound: true },
-    running: true,
-    standRemaining: 2700,
-    waterRemaining: 3600,
-    stats: { date: "2026-12-03", total: 2, stand: 1, water: 1 },
-    error: null,
+  const defaults = [
+    { id: "stand", title: "起立", message: "站起来，舒展一下身体。", intervalMin: 45, durationSec: 10, enabled: true, sound: "bell", background: "1" },
+    { id: "water", title: "喝水", message: "喝一口水，补充一点能量。", intervalMin: 60, durationSec: 10, enabled: true, sound: "ripple", background: "5" },
+  ];
+  const state = { settings: JSON.parse(localStorage.getItem("test-settings") || "null") || { reminders: defaults },
+    running: true, remaining: { stand: 2700, water: 3600 }, stats: { date: "2026-12-03", total: 0, stand: 0, water: 0 }, error: null };
+  for (const r of state.settings.reminders) state.remaining[r.id] = r.enabled ? r.intervalMin * 60 : null;
+  const reminder = defaults.find(r => r.id === reminderId) || { id: "eyes", title: "休息眼睛", message: "看向远处，让眼睛休息一下。", intervalMin: 20, durationSec: 25, enabled: true, sound: "dawn", background: "1" };
+  if (background !== undefined) reminder.background = background;
+  const session = { id: "test-session", reminder, isTest: true, expiresAt: null };
+  const send = value => window.__electrobun.receiveMessageFromHost(value);
+  window.testHost = {
+    state,
+    broadcast: () => send({ type: "message", id: "stateChanged", payload: structuredClone(state) }),
+    finishSoon: () => { session.expiresAt = Date.now() + 500; send({ type: "message", id: "started", payload: structuredClone(session) }); },
   };
-  const session = { id: "test-session", kind: "stand", sound: true, isTest: false, expiresAt: null };
   window.__electrobunHostBridge = {
     postMessage(raw) {
-      const p = JSON.parse(raw);
-      window.testRequests.push(p);
+      const p = JSON.parse(raw); window.testRequests.push(p);
       if (p.type !== "request") return;
       let payload;
       switch (p.method) {
         case "getState": payload = state; break;
-        case "saveSettings": state.settings = p.params; payload = state; break;
+        case "saveSettings":
+          state.settings = p.params;
+          localStorage.setItem("test-settings", JSON.stringify(p.params));
+          for (const r of state.settings.reminders) state.remaining[r.id] = r.enabled ? r.intervalMin * 60 : null;
+          payload = state; break;
         case "togglePause": state.running = !state.running; payload = state; break;
-        case "testReminder": payload = true; break;
+        case "testReminder": case "previewSound": case "stopPreview": case "dismiss": case "loadFailed": payload = true; break;
         case "getReminder": payload = session; break;
         case "ready": payload = true; break;
-        case "dismiss": payload = true; break;
         default: throw new Error("Unexpected request: " + p.method);
       }
       setTimeout(() => {
-        window.__electrobun.receiveMessageFromHost({ type: "response", id: p.id, success: true, payload });
+        send({ type: "response", id: p.id, success: true, payload: structuredClone(payload) });
         if (mode === "reminder" && p.method === "ready") {
-          session.expiresAt = Date.now() + 3000;
-          window.__electrobun.receiveMessageFromHost({ type: "message", id: "started", payload: session });
+          session.expiresAt = Date.now() + session.reminder.durationSec * 1000;
+          send({ type: "message", id: "started", payload: structuredClone(session) });
         }
       }, 0);
     },
   };
 }
-
+async function assertNoHorizontalOverflow(page) {
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+}
 (async () => {
   let browser;
-  const errors = [];
+  const errors = [], passed = [];
   mkdirSync(screenshotDir, { recursive: true });
   try {
-    await new Promise((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(PORT, "127.0.0.1", resolve);
-    });
-    base = `http://127.0.0.1:${server.address().port}`;
-    browser = await chromium.launch({ headless: true, executablePath: resolveChromium() });
-    const page = await browser.newPage({ viewport: { width: 1080, height: 760 } });
+    await new Promise((resolve, reject) => { server.once("error", reject); server.listen(Number(process.env.E2E_PORT || 0), "127.0.0.1", resolve); });
+    const base = "http://127.0.0.1:" + server.address().port;
+    const localChrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+    browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM || (existsSync(localChrome) ? localChrome : chromium.executablePath()) });
+    const page = await browser.newPage({ viewport: { width: 850, height: 640 } });
     page.on("pageerror", e => errors.push(e.message));
     await page.addInitScript(bridge, { mode: "console" });
     await page.goto(base + "/views/mainview/index.html");
-    await page.waitForFunction(() => document.getElementById("stat-total").textContent === "2");
+    await page.waitForFunction(() => !document.getElementById("add-reminder").disabled);
+    assert.equal(await page.locator(".reminder-row").count(), 2);
     assert.equal(await page.locator("#countdown").innerText(), "45:00");
-    await page.screenshot({ path: path.join(screenshotDir, "console.png") });
+    assert.equal(await page.locator(".sidebar").count(), 0);
+    assert.equal(await page.getByText("立即测试全屏提醒").count(), 0);
+    await page.screenshot({ path: path.join(screenshotDir, "reminders.png") });
+    passed.push("two defaults and simplified interface");
 
-    await page.click('.nav-item[data-go="settings"]');
-    await page.fill("#stand-number", "30");
-    await page.click(".switch");
-    await page.click("#cancel-settings");
-    assert.equal(await page.locator("#stand-summary").innerText(), "每 45 分钟");
-    assert.equal(await page.locator("#side-sound").innerText(), "♪ 音效开启");
+    await page.getByRole("button", { name: "暂停", exact: true }).click();
+    await page.getByRole("button", { name: "继续", exact: true }).waitFor();
+    assert.equal(await page.locator("#run-state").innerText(), "已暂停");
+    await page.getByRole("button", { name: "继续", exact: true }).click();
+    await page.getByRole("button", { name: "暂停", exact: true }).waitFor();
+    passed.push("pause/resume button changes label");
 
-    await page.click('.nav-item[data-go="settings"]');
-    assert.equal(await page.locator("#stand-number").inputValue(), "45");
-    await page.fill("#stand-number", "30");
-    await page.fill("#water-number", "90");
-    await page.click(".switch");
+    await page.getByRole("switch", { name: "关闭起立提醒" }).click();
+    await page.getByRole("switch", { name: "开启起立提醒" }).waitFor();
+    assert.equal(await page.locator("#next-title").innerText(), "喝水");
+    await page.getByRole("switch", { name: "关闭喝水提醒" }).click();
+    await page.getByRole("switch", { name: "开启喝水提醒" }).waitFor();
+    assert.equal(await page.locator("#countdown").innerText(), "--:--");
+    await page.getByRole("switch", { name: "开启起立提醒" }).click();
+    await page.getByRole("switch", { name: "关闭起立提醒" }).waitFor();
+    await page.getByRole("switch", { name: "开启喝水提醒" }).click();
+    await page.getByRole("switch", { name: "关闭喝水提醒" }).waitFor();
+    passed.push("disable defaults, all-disabled state and re-enable");
+
+    await page.getByRole("button", { name: "设置：起立", exact: true }).click();
+    await page.locator("#interval-number").fill("30");
+    await page.locator("#duration-number").fill("25");
+    await page.evaluate(() => { window.testHost.state.remaining.stand = 2699; window.testHost.broadcast(); });
+    assert.equal(await page.locator("#interval-number").inputValue(), "30");
+    await page.getByRole("button", { name: "取消", exact: true }).click();
+    assert.match(await page.locator('[data-id="stand"] .reminder-meta').innerText(), /45 分钟 · 10 秒/);
+    passed.push("cancel draft and keep edits across host broadcasts");
+
+    await page.getByRole("button", { name: "设置：起立", exact: true }).click();
+    await page.locator("#interval-number").fill("30");
+    await page.locator("#duration-number").fill("25");
+    await page.getByLabel("清晨", { exact: true }).check();
+    await page.getByRole("tab", { name: "提醒图片", exact: true }).click();
+    assert.equal(await page.getByRole("radio").count(), 12);
+    await page.getByRole("radio", { name: "鼠尾草", exact: true }).click();
+    await page.waitForFunction(() => [...document.querySelectorAll('.background-option img')].every(image => image.complete && image.naturalWidth > 0));
+    await page.screenshot({ path: path.join(screenshotDir, "background-picker.png") });
+    await page.getByRole("tab", { name: "提醒设置", exact: true }).click();
+    for (const sound of ["轻铃", "水滴", "清晨", "木音"]) await page.getByRole("button", { name: "试听" + sound, exact: true }).click();
     await page.screenshot({ path: path.join(screenshotDir, "settings.png") });
-    await page.click("#save-settings");
-    await page.waitForSelector("#console-screen.active");
-    assert.equal(await page.locator("#stand-summary").innerText(), "每 30 分钟");
-    assert.equal(await page.locator("#water-summary").innerText(), "每 90 分钟");
-    assert.equal(await page.locator("#side-sound").innerText(), "音效关闭");
+    await page.getByRole("button", { name: "保存", exact: true }).click();
+    await page.waitForFunction(() => !document.getElementById("reminder-dialog").open);
+    assert.match(await page.locator('[data-id="stand"] .reminder-meta').innerText(), /30 分钟 · 25 秒/);
+    assert.equal(await page.evaluate(() => window.testHost.state.settings.reminders[0].background), "3");
+    assert.equal(await page.evaluate(() => window.testHost.state.settings.reminders[1].background), "5");
+    await page.getByRole("button", { name: "设置：起立", exact: true }).click();
+    await page.getByRole("tab", { name: "提醒图片", exact: true }).click();
+    assert.equal(await page.getByRole("radio", { name: "鼠尾草", exact: true }).getAttribute("aria-checked"), "true");
+    await page.getByRole("radio", { name: "深空", exact: true }).click();
+    await page.getByRole("button", { name: "取消", exact: true }).click();
+    assert.equal(await page.evaluate(() => window.testHost.state.settings.reminders[0].background), "3");
+    assert.deepEqual(await page.evaluate(() => window.testRequests.filter(r => r.method === "previewSound").map(r => r.params.sound)), ["bell", "ripple", "dawn", "wood"]);
+    passed.push("per-reminder interval, custom duration and four sound previews");
 
-    await page.click("#pause-btn");
-    await page.waitForFunction(() => document.getElementById("run-text").textContent === "已暂停");
-    await page.click("#pause-btn");
-    await page.waitForFunction(() => document.getElementById("run-text").textContent === "计时中");
+    await page.getByRole("button", { name: "设置：喝水", exact: true }).click();
+    await page.getByLabel("静音", { exact: true }).check();
+    await page.getByRole("button", { name: "20 秒", exact: true }).click();
+    await page.getByRole("button", { name: "保存", exact: true }).click();
+    await page.waitForFunction(() => !document.getElementById("reminder-dialog").open);
+    assert.equal(await page.evaluate(() => window.testHost.state.settings.reminders[1].sound), "none");
+    assert.equal(await page.evaluate(() => window.testHost.state.settings.reminders[0].sound), "dawn");
+    passed.push("independent mute and duration presets");
 
-    await page.click("#test-btn");
-    await page.waitForFunction(() => window.testRequests.some(p => p.method === "testReminder"));
-    await page.click("#test-water-btn");
-    await page.waitForFunction(() => window.testRequests.filter(p => p.method === "testReminder").length === 2);
-    const testKinds = await page.evaluate(() =>
-      window.testRequests.filter(p => p.method === "testReminder").map(p => p.params.kind));
-    assert.deepEqual(testKinds, ["stand", "water"]);
+    await page.getByRole("button", { name: "添加提醒", exact: true }).click();
+    await page.locator("#reminder-name").fill("休息眼睛");
+    await page.locator("#interval-number").fill("20");
+    await page.getByRole("button", { name: "添加", exact: true }).click();
+    await page.waitForFunction(() => !document.getElementById("reminder-dialog").open);
+    assert.equal(await page.locator(".reminder-row").count(), 3);
+    assert.equal(await page.evaluate(() => window.testHost.state.settings.reminders[0].background), "3");
+    await page.screenshot({ path: path.join(screenshotDir, "custom-reminders.png") });
+    await page.reload(); await page.waitForFunction(() => !document.getElementById("add-reminder").disabled);
+    assert.equal(await page.locator(".reminder-row").count(), 3);
+    passed.push("add custom reminder and reload persisted settings");
 
-    await page.evaluate(() =>
-      window.__electrobun.receiveMessageFromHost({ type: "message", id: "navigate", payload: "settings" }));
-    await page.waitForSelector("#settings-screen.active");
-    await page.fill("#stand-number", "2");
-    await page.click("#save-settings");
-    assert.match(await page.locator("#error-banner").innerText(), /5–120/);
+    for (const name of ["起立", "喝水", "休息眼睛"]) await page.getByRole("button", { name: "立即提醒：" + name, exact: true }).click();
+    assert.equal(await page.evaluate(() => window.testRequests.filter(r => r.method === "testReminder").length), 3);
+    passed.push("immediate reminder on every row");
 
-    await page.reload();
-    await page.waitForFunction(() => document.getElementById("stat-total").textContent === "2");
-    await page.goto(base + "/views/mainview/index.html?initial=1#settings");
-    await page.waitForSelector("#settings-screen.active");
+    await page.getByRole("button", { name: "设置：休息眼睛", exact: true }).click();
+    await page.locator("#duration-number").fill("0"); await page.getByRole("button", { name: "保存", exact: true }).click();
+    assert.match(await page.locator("#dialog-error").innerText(), /1–300/);
+    await page.locator("#duration-number").fill("10"); await page.locator("#interval-number").fill("1441");
+    await page.getByRole("button", { name: "保存", exact: true }).click();
+    assert.match(await page.locator("#dialog-error").innerText(), /1–1440/);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.getElementById("reminder-dialog").open);
+    passed.push("invalid values do not save and Escape dismisses editor");
 
-    const reminder = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    reminder.on("pageerror", e => errors.push(e.message));
-    await reminder.addInitScript(bridge, { mode: "reminder" });
-    await reminder.goto(base + "/views/reminderview/index.html");
-    await reminder.waitForFunction(() => window.testRequests.some(p => p.method === "ready"));
-    assert.equal(await reminder.locator("h1").innerText(), "STAND UP");
-    await reminder.screenshot({ path: path.join(screenshotDir, "reminder.png") });
-    await reminder.click("#dismiss");
-    await reminder.keyboard.press("Escape");
-    await reminder.waitForFunction(() => window.testRequests.filter(p => p.method === "dismiss").length === 2);
-    await reminder.waitForFunction(() => document.getElementById("count").textContent === "0");
+    await page.setViewportSize({ width: 560, height: 700 }); await assertNoHorizontalOverflow(page);
+    await page.screenshot({ path: path.join(screenshotDir, "compact.png") });
+    await page.setViewportSize({ width: 850, height: 640 });
+    await page.getByRole("button", { name: "设置：休息眼睛", exact: true }).click();
+    await page.getByRole("button", { name: "删除提醒", exact: true }).click();
+    await page.waitForFunction(() => !document.getElementById("reminder-dialog").open);
+    assert.equal(await page.locator(".reminder-row").count(), 2);
+    passed.push("compact layout and delete custom reminder");
 
+    for (let index = 1; index <= 12; index++) {
+      const id = index % 3 === 0 ? "water" : index % 3 === 1 ? "stand" : "eyes";
+      const reminderPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      reminderPage.on("pageerror", e => errors.push(e.message));
+      await reminderPage.addInitScript(bridge, { mode: "reminder", reminderId: id, background: String(index) });
+      await reminderPage.goto(base + "/views/reminderview/index.html");
+      await reminderPage.waitForFunction(() => window.testRequests.some(r => r.method === "ready"));
+      assert.equal(await reminderPage.locator("body").getAttribute("data-background"), String(index));
+      assert.equal(await reminderPage.locator("#background-image").evaluate(image => image.naturalWidth), 2560);
+      assert.equal(await reminderPage.locator("button, h1, p, .countdown").count(), 0);
+      assert.equal((await reminderPage.locator("body").innerText()).trim(), "");
+      await reminderPage.screenshot({ path: path.join(screenshotDir, "background-" + index + ".png") });
+      if (index === 1) {
+        await reminderPage.setViewportSize({ width: 1920, height: 720 });
+        await assertNoHorizontalOverflow(reminderPage);
+        assert.equal(await reminderPage.locator("#background-image").evaluate(image => getComputedStyle(image).objectFit), "contain");
+        await reminderPage.screenshot({ path: path.join(screenshotDir, "background-ultrawide.png") });
+      }
+      await reminderPage.mouse.move(30, 30);
+      assert.equal(await reminderPage.evaluate(() => window.testRequests.some(r => r.method === "dismiss")), false);
+      if (index % 4 === 0) {
+        await reminderPage.keyboard.press(["a", "Space", "Escape"][index / 4 - 1]);
+      } else {
+        const button = ["left", "right", "middle"][(index % 4) - 1];
+        // The first image uses an ultrawide viewport: click its letterbox margin as well.
+        await reminderPage.mouse.click(index === 1 ? 15 : 720, index === 1 ? 180 : 450, { button });
+      }
+      await reminderPage.waitForFunction(() => window.testRequests.some(r => r.method === "dismiss"));
+      assert.equal(await reminderPage.evaluate(() => window.testRequests.filter(r => r.method === "dismiss").length), 1);
+      await reminderPage.close();
+    }
+    passed.push("all twelve images close by keys or left/right/middle mouse clicks, including image margins");
+    const pausedFrames = await browser.newPage();
+    await pausedFrames.addInitScript(() => { window.requestAnimationFrame = () => 0; });
+    await pausedFrames.addInitScript(bridge, { mode: "reminder", background: "3" });
+    await pausedFrames.goto(base + "/views/reminderview/index.html");
+    await pausedFrames.waitForFunction(() => window.testRequests.some(r => r.method === "ready"), undefined, { polling: 100 });
+    assert.equal(await pausedFrames.locator("body").getAttribute("data-background"), "3");
+    await pausedFrames.close();
+    passed.push("image readiness does not depend on animation frames in hidden windows");
+    const broken = await browser.newPage();
+    await broken.route("**/reminderview/backgrounds/8.png", route => route.abort());
+    await broken.addInitScript(bridge, { mode: "reminder", background: "8" });
+    await broken.goto(base + "/views/reminderview/index.html");
+    await broken.waitForFunction(() => window.testRequests.some(r => r.method === "loadFailed"));
+    assert.equal(await broken.evaluate(() => window.testRequests.some(r => r.method === "ready")), false);
+    assert.equal(await broken.locator("#background-image").isVisible(), false);
+    await broken.close();
+    passed.push("image errors report failure without showing an incorrect reminder");
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({
-      passed: [
-        "default console",
-        "cancel draft",
-        "save intervals and sound",
-        "pause/resume",
-        "stand/water RPC",
-        "native navigation",
-        "validation error",
-        "initial settings route",
-        "reminder ready handshake",
-        "button/Esc dismissal",
-        "deadline countdown",
-      ],
-      errors,
-    }, null, 2));
-  } finally {
-    if (browser) await browser.close();
-    server.close();
-  }
-})().catch(e => {
-  console.error(e);
-  process.exitCode = 1;
-});
+    console.log(JSON.stringify({ passed, errors }, null, 2));
+  } finally { if (browser) await browser.close(); server.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });
