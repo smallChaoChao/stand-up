@@ -3,119 +3,164 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Scheduler } from "../src/bun/scheduler.ts";
 import { Store } from "../src/bun/store.ts";
-import { DEFAULT_SETTINGS, localDate, validateSettings } from "../src/shared/model.ts";
+import { defaultSettings, localDate, validateSettings, validateReminder, validateSound } from "../src/shared/model.ts";
+import type { Settings, ReminderDefinition } from "../src/shared/model.ts";
+import { BACKGROUND_OPTIONS, validateBackground, backgroundImage } from "../src/shared/backgrounds.ts";
 
 const tempDirs: string[] = [];
 function makeTempDir() {
-  const dir = join(import.meta.dir, `.tmp-${crypto.randomUUID()}`);
-  mkdirSync(dir, { recursive: true });
-  tempDirs.push(dir);
-  return dir;
+  const dir = join(import.meta.dir, ".tmp-" + crypto.randomUUID());
+  mkdirSync(dir, { recursive: true }); tempDirs.push(dir); return dir;
 }
-afterEach(() => {
-  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
-
-function tickTo(scheduler: Scheduler, start: number, end: number, step = 5_000) {
+afterEach(() => { for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+function tickTo(scheduler: Scheduler, start: number, end: number, step = 5000) {
   let result: ReturnType<Scheduler["tick"]> = null;
   for (let now = start + step; now <= end; now += step) result = scheduler.tick(now);
   return result;
 }
+function settings(stand = 45, water = 60): Settings {
+  const value = defaultSettings(); value.reminders[0]!.intervalMin = stand; value.reminders[1]!.intervalMin = water; return value;
+}
+function custom(overrides: Partial<ReminderDefinition> = {}): ReminderDefinition {
+  return { id: "eyes", title: "休息眼睛", message: "看向远处。", intervalMin: 20, durationSec: 15, sound: "dawn", enabled: true, background: "1", ...overrides };
+}
 
 describe("Scheduler", () => {
-  test("fires stand and water reminders at their deadlines and restarts cycles", () => {
-    const start = 1_000_000;
-    const scheduler = new Scheduler({ ...DEFAULT_SETTINGS, standEveryMin: 1, waterEveryMin: 2 }, start);
-    expect(tickTo(scheduler, start, start + 30_000)).toBeNull();
-    expect(tickTo(scheduler, start + 30_000, start + 60_000)).toBe("stand");
-    expect(scheduler.remaining(start + 60_000).standRemaining).toBe(60);
-    expect(tickTo(scheduler, start + 60_000, start + 120_000)).toBe("both");
-    expect(scheduler.remaining(start + 120_000).waterRemaining).toBe(120);
+  test("fires independent reminders and returns simultaneous deadlines without dropping either", () => {
+    const start = 1000000, scheduler = new Scheduler(settings(1, 2), start);
+    expect(tickTo(scheduler, start, start + 30000)).toBeNull();
+    expect(tickTo(scheduler, start + 30000, start + 60000)).toEqual(["stand"]);
+    expect(scheduler.remaining(start + 60000).stand).toBe(60);
+    expect(tickTo(scheduler, start + 60000, start + 120000)).toEqual(["stand", "water"]);
   });
-
   test("preserves remaining time across pause and resume", () => {
-    const start = 2_000_000;
-    const scheduler = new Scheduler(DEFAULT_SETTINGS, start);
-    tickTo(scheduler, start, start + 60_000);
-    scheduler.toggle(start + 60_000);
+    const start = 2000000, scheduler = new Scheduler(settings(), start);
+    tickTo(scheduler, start, start + 60000); scheduler.toggle(start + 60000);
     expect(scheduler.running).toBeFalse();
-    expect(scheduler.remaining(start + 60_000).standRemaining).toBe(44 * 60);
-    scheduler.toggle(start + 60_000);
-    expect(tickTo(scheduler, start + 60_000, start + 60_000 + 44 * 60_000)).toBe("stand");
+    expect(scheduler.remaining(start + 3600000).stand).toBe(44 * 60);
+    scheduler.toggle(start + 3600000);
+    expect(tickTo(scheduler, start + 3600000, start + 3600000 + 44 * 60000)).toEqual(["stand"]);
   });
-
-  test("resets cycles after long sleep instead of emitting catch-up reminders", () => {
-    const start = 3_000_000;
-    const scheduler = new Scheduler(DEFAULT_SETTINGS, start);
-    expect(scheduler.tick(start + 3_600_000)).toBeNull();
-    expect(scheduler.remaining(start + 3_600_000).standRemaining).toBe(45 * 60);
+  test("resets after sleep and clock rollback without emitting accumulated reminders", () => {
+    const start = 3000000, scheduler = new Scheduler(settings(), start);
+    expect(scheduler.tick(start + 3600000)).toBeNull();
+    expect(scheduler.remaining(start + 3600000).stand).toBe(45 * 60);
+    expect(scheduler.tick(start)).toBeNull();
+    expect(scheduler.remaining(start).water).toBe(60 * 60);
   });
-
-  test("reschedules both cycles when intervals are updated", () => {
-    const start = 4_000_000;
-    const scheduler = new Scheduler(DEFAULT_SETTINGS, start);
-    scheduler.update({ ...DEFAULT_SETTINGS, standEveryMin: 10, waterEveryMin: 20 }, start);
-    expect(scheduler.remaining(start)).toEqual({ standRemaining: 600, waterRemaining: 1200 });
-    expect(tickTo(scheduler, start, start + 600_000)).toBe("stand");
-    expect(scheduler.remaining(start + 600_000).waterRemaining).toBe(600);
+  test("disabled reminders stop firing; re-enabling starts a fresh cycle", () => {
+    const start = 4000000, value = settings(1, 2), scheduler = new Scheduler(value, start);
+    value.reminders[0]!.enabled = false; scheduler.update(value, start + 30000);
+    expect(scheduler.remaining(start + 30000).stand).toBeNull();
+    expect(tickTo(scheduler, start, start + 60000)).toBeNull();
+    value.reminders[0]!.enabled = true; scheduler.update(value, start + 60000);
+    expect(scheduler.remaining(start + 60000).stand).toBe(60);
+  });
+  test("all reminders can be disabled", () => {
+    const value = settings(1, 1); value.reminders.forEach(r => { r.enabled = false; });
+    const scheduler = new Scheduler(value, 0);
+    expect(tickTo(scheduler, 0, 120000)).toBeNull();
+    expect(scheduler.remaining(120000)).toEqual({ stand: null, water: null });
+  });
+  test("editing one interval preserves other timers and editing sound preserves its own timer", () => {
+    const start = 5000000, value = settings(), scheduler = new Scheduler(value, start);
+    value.reminders[0]!.intervalMin = 10; scheduler.update(value, start + 30000);
+    expect(scheduler.remaining(start + 30000)).toEqual({ stand: 600, water: 3570 });
+    value.reminders[0]!.sound = "wood"; value.reminders[0]!.durationSec = 25;
+    scheduler.update(value, start + 45000);
+    expect(scheduler.remaining(start + 45000).stand).toBe(585);
+  });
+  test("custom reminders schedule independently and disappear when deleted", () => {
+    const start = 6000000, value = settings(2, 3), scheduler = new Scheduler(value, start);
+    value.reminders.push(custom({ intervalMin: 1 })); scheduler.update(value, start);
+    expect(tickTo(scheduler, start, start + 60000)).toEqual(["eyes"]);
+    value.reminders.pop(); scheduler.update(value, start + 60000);
+    expect(scheduler.remaining(start + 60000).eyes).toBeUndefined();
+    expect(tickTo(scheduler, start + 60000, start + 120000)).toEqual(["stand"]);
+  });
+  test("adding and changing intervals while paused creates paused timers", () => {
+    const start = 7000000, value = settings(), scheduler = new Scheduler(value, start);
+    scheduler.toggle(start); value.reminders.push(custom({ intervalMin: 1 }));
+    value.reminders[0]!.intervalMin = 2; scheduler.update(value, start + 10000);
+    expect(scheduler.remaining(start + 100000).eyes).toBe(60);
+    scheduler.toggle(start + 100000);
+    expect(tickTo(scheduler, start + 100000, start + 160000)).toEqual(["eyes"]);
   });
 });
-
+describe("Settings validation", () => {
+  test("older per-item settings migrate to an image without losing their intervals", () => {
+    const value = { reminders: defaultSettings().reminders.map(({ background: _background, ...r }) => r) };
+    expect(validateSettings(value).reminders.map(r => r.background)).toEqual(["1", "1"]);
+    expect(validateBackground("classic")).toBe("1");
+    expect(validateBackground("12")).toBe("12");
+    expect(() => validateBackground("../ref/icon.png")).toThrow("提醒图片");
+  });
+  test("background assets resolve correctly across native views hosts and web previews", () => {
+    expect(new URL(backgroundImage("1"), "views://reminderview/index.html").href).toBe("views://reminderview/backgrounds/1.png");
+    expect(new URL(backgroundImage("12", true), "views://mainview/index.html").href).toBe("views://mainview/backgrounds/12.jpg");
+    expect(BACKGROUND_OPTIONS).toHaveLength(12);
+  });
+  test("ships two enabled defaults with independent audio and a ten-second duration", () => {
+    expect(defaultSettings().reminders.map(r => [r.id, r.enabled, r.durationSec])).toEqual([["stand", true, 10], ["water", true, 10]]);
+    expect(validateSettings(defaultSettings())).toEqual(defaultSettings());
+    const copy = defaultSettings(); copy.reminders[0]!.enabled = false;
+    expect(defaultSettings().reminders[0]!.enabled).toBeTrue();
+  });
+  test("rejects invalid intervals, durations, titles, sounds and duplicate IDs", () => {
+    for (const intervalMin of [0, 1441, 2.5, NaN]) expect(() => validateReminder(custom({ intervalMin }))).toThrow("1–1440");
+    for (const durationSec of [0, 301, 1.5]) expect(() => validateReminder(custom({ durationSec }))).toThrow("1–300");
+    expect(() => validateReminder(custom({ title: "  " }))).toThrow("名称");
+    expect(() => validateSound("../../sound.wav")).toThrow("音效");
+    const value = settings(); value.reminders.push(custom({ id: "stand" }));
+    expect(() => validateSettings(value)).toThrow("重复");
+    expect(() => validateReminder(custom({ id: "__proto__" }))).toThrow("标识");
+  });
+  test("allows disabled defaults but prevents deleting them and caps custom reminders", () => {
+    const value = settings(); value.reminders.forEach(r => { r.enabled = false; });
+    expect(validateSettings(value)).toEqual(value);
+    expect(() => validateSettings({ reminders: [value.reminders[0], custom()] })).toThrow("不能删除");
+    for (let i = 0; i < 31; i++) value.reminders.push(custom({ id: "custom-" + i }));
+    expect(() => validateSettings(value)).toThrow("30");
+  });
+});
 describe("Store", () => {
-  test("persists validated settings and records same-day stats atomically", () => {
-    const dir = makeTempDir();
-    const store = new Store(dir);
-    store.saveSettings({ ...DEFAULT_SETTINGS, standEveryMin: 30, sound: false });
+  test("persists per-reminder edits, disabled state, custom items and stats", () => {
+    const dir = makeTempDir(), store = new Store(dir), value = settings(30, 90);
+    value.reminders[0]!.enabled = false; value.reminders[1]!.sound = "none";
+    value.reminders[0]!.background = "4"; value.reminders[1]!.background = "8"; value.reminders.push(custom());
+    store.saveSettings(value); store.record("water"); store.record("eyes");
     const reopened = new Store(dir);
-    expect(reopened.settings).toEqual({ ...DEFAULT_SETTINGS, standEveryMin: 30, sound: false });
-    reopened.record("both");
-    expect(new Store(dir).stats).toMatchObject({ date: localDate(), total: 1, stand: 1, water: 1 });
+    expect(reopened.settings).toEqual(value);
+    expect(reopened.stats).toMatchObject({ total: 2, stand: 0, water: 1 });
+    expect(JSON.parse(readFileSync(store.path, "utf8")).version).toBe(2);
   });
-
-  test("falls back to defaults when persisted JSON is malformed", () => {
-    const dir = makeTempDir();
-    writeFileSync(join(dir, "state.json"), "{not-json");
-    const store = new Store(dir);
-    expect(store.settings).toEqual(DEFAULT_SETTINGS);
-    expect(store.error).toContain("默认设置");
-  });
-
-  test("rejects out-of-range reminder intervals", () => {
-    expect(() => validateSettings({ ...DEFAULT_SETTINGS, standEveryMin: 1 })).toThrow("5–120");
-    expect(() => validateSettings({ ...DEFAULT_SETTINGS, waterEveryMin: 5 })).toThrow("15–180");
-    expect(validateSettings({ ...DEFAULT_SETTINGS, sound: true })).toEqual(DEFAULT_SETTINGS);
-  });
-
-  test("water-only record increments water without counting stand", () => {
-    const dir = makeTempDir();
-    const store = new Store(dir);
-    store.record("water");
-    expect(store.stats).toMatchObject({ total: 1, stand: 0, water: 1 });
-  });
-
-  test("rolls stats over when the local date changes", () => {
-    const dir = makeTempDir();
-    const store = new Store(dir);
-    store.record("both");
-    const tomorrow = Date.now() + 24 * 60 * 60 * 1000;
-    store.rollover(tomorrow);
-    expect(store.stats).toMatchObject({ date: localDate(tomorrow), total: 0, stand: 0, water: 0 });
-    // Reopening through Store intentionally ignores non-today stats; verify the disk payload directly.
-    const persisted = JSON.parse(readFileSync(join(dir, "state.json"), "utf8"));
-    expect(persisted.stats).toMatchObject({ date: localDate(tomorrow), total: 0, stand: 0, water: 0 });
-  });
-
-  test("keeps a malformed state file untouched until settings are saved explicitly", () => {
-    const dir = makeTempDir();
-    const file = join(dir, "state.json");
-    writeFileSync(file, "{not-json");
-    const store = new Store(dir);
-    store.rollover();
-    expect(readFileSync(file, "utf8")).toBe("{not-json");
-    store.saveSettings(DEFAULT_SETTINGS);
+  test("migrates version one without overwriting the original until settings are saved", () => {
+    const dir = makeTempDir(), file = join(dir, "state.json");
+    const raw = JSON.stringify({ version: 1, settings: { standEveryMin: 30, waterEveryMin: 90, sound: false }, stats: { date: localDate(), total: 4, stand: 3, water: 1 } });
+    writeFileSync(file, raw); const store = new Store(dir);
     expect(store.error).toBeNull();
-    const reopened = new Store(dir);
-    expect(reopened.error).toBeNull();
-    expect(reopened.settings).toEqual(DEFAULT_SETTINGS);
+    expect(store.settings.reminders.map(r => [r.intervalMin, r.sound, r.durationSec])).toEqual([[30, "none", 10], [90, "none", 10]]);
+    expect(store.stats.total).toBe(4); expect(readFileSync(file, "utf8")).toBe(raw);
+    store.saveSettings(store.settings);
+    expect(new Store(dir).settings).toEqual(store.settings);
+  });
+  test("keeps malformed settings intact until the user saves explicitly", () => {
+    const dir = makeTempDir(), file = join(dir, "state.json"); writeFileSync(file, "{not-json");
+    const store = new Store(dir); expect(store.settings).toEqual(defaultSettings()); expect(store.error).toContain("默认设置");
+    store.record("stand"); store.rollover(Date.now() + 86400000);
+    expect(readFileSync(file, "utf8")).toBe("{not-json");
+    store.saveSettings(defaultSettings()); expect(new Store(dir).error).toBeNull();
+  });
+  test("a failed validation leaves both memory and disk unchanged", () => {
+    const dir = makeTempDir(), store = new Store(dir); store.saveSettings(defaultSettings());
+    const raw = readFileSync(store.path, "utf8"), invalid = settings(); invalid.reminders[0]!.durationSec = -1;
+    expect(() => store.saveSettings(invalid)).toThrow();
+    expect(store.settings).toEqual(defaultSettings()); expect(readFileSync(store.path, "utf8")).toBe(raw);
+  });
+  test("rolls daily stats over without changing reminder settings", () => {
+    const dir = makeTempDir(), store = new Store(dir); store.record("stand");
+    const tomorrow = Date.now() + 86400000; store.rollover(tomorrow);
+    expect(store.stats).toEqual({ date: localDate(tomorrow), total: 0, stand: 0, water: 0 });
+    expect(store.settings).toEqual(defaultSettings());
   });
 });

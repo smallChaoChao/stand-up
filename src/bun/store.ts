@@ -1,11 +1,11 @@
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, chmodSync } from "node:fs";
 import { join } from "node:path";
-import { DEFAULT_SETTINGS, emptyStats, localDate, validateSettings } from "../shared/model";
-import type { Settings, DailyStats, ReminderKind } from "../shared/model";
+import { defaultSettings, emptyStats, localDate, validateSettings, migrateLegacySettings } from "../shared/model";
+import type { Settings, DailyStats } from "../shared/model";
 
-interface DiskState { version: 1; settings: Settings; stats: DailyStats }
+interface DiskState { version: number; settings: unknown; stats: DailyStats }
 export class Store {
-  settings: Settings = { ...DEFAULT_SETTINGS };
+  settings: Settings = defaultSettings();
   stats: DailyStats = emptyStats();
   error: string | null = null;
   readonly path: string;
@@ -15,20 +15,20 @@ export class Store {
     if (!existsSync(this.path)) return;
     try {
       const data: DiskState = JSON.parse(readFileSync(this.path, "utf8"));
-      if (data.version !== 1) throw new Error("不支持的配置版本");
-      this.settings = validateSettings(data.settings);
+      if (data.version !== 1 && data.version !== 2) throw new Error("不支持的配置版本");
+      this.settings = data.version === 1 ? migrateLegacySettings(data.settings) : validateSettings(data.settings);
       const s = data.stats;
       if (s && s.date === localDate() && [s.total, s.stand, s.water].every(v => Number.isSafeInteger(v) && v >= 0))
         this.stats = { date: s.date, total: s.total, stand: s.stand, water: s.water };
     } catch {
-      this.settings = { ...DEFAULT_SETTINGS };
+      this.settings = defaultSettings();
       this.stats = emptyStats();
       this.error = "本地配置无法读取，已使用默认设置；原文件在保存前不会覆盖。";
     }
   }
   private persist(settings = this.settings, stats = this.stats) {
     const temp = `${this.path}.tmp`;
-    writeFileSync(temp, JSON.stringify({ version: 1, settings, stats }, null, 2) + "\n", { mode: 0o600 });
+    writeFileSync(temp, JSON.stringify({ version: 2, settings, stats }, null, 2) + "\n", { mode: 0o600 });
     chmodSync(temp, 0o600);
     renameSync(temp, this.path);
   }
@@ -44,11 +44,11 @@ export class Store {
     this.stats = emptyStats(now);
     this.persistStats();
   }
-  record(kind: ReminderKind) {
+  record(id: string) {
     this.rollover();
     this.stats.total++;
-    if (kind !== "water") this.stats.stand++;
-    if (kind !== "stand") this.stats.water++;
+    if (id === "stand") this.stats.stand++;
+    if (id === "water") this.stats.water++;
     this.persistStats();
   }
   private persistStats() {

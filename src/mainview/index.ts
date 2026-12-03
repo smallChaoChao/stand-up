@@ -1,86 +1,224 @@
 import { Electroview } from "electrobun/view";
 import type { ConsoleRPC } from "../shared/rpc";
-import { DEFAULT_SETTINGS, emptyStats, validateSettings } from "../shared/model";
-import type { Snapshot, Settings, ReminderKind } from "../shared/model";
+import { defaultSettings, emptyStats, SOUND_OPTIONS, validateReminder, validateSettings } from "../shared/model";
+import type { Snapshot, ReminderDefinition, SoundId } from "../shared/model";
+import { reminderIcon } from "./icons";
+import { BACKGROUND_OPTIONS, backgroundImage, validateBackground } from "../shared/backgrounds";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-let state: Snapshot = { settings: { ...DEFAULT_SETTINGS }, running: true, standRemaining: 2700,
-  waterRemaining: 3600, stats: emptyStats(), error: null };
-let draft: Settings = { ...state.settings };
+let state: Snapshot = { settings: defaultSettings(), running: true, remaining: { stand: 2700, water: 3600 }, stats: emptyStats(), error: null };
+let editing: ReminderDefinition | null = null;
+let creating = false;
 let busy = false;
+let loaded = false;
+let settingsFingerprint = "";
+let returnFocus: HTMLElement | null = null;
+const dialog = el<HTMLDialogElement>("reminder-dialog");
 const rpc = Electroview.defineRPC<ConsoleRPC>({ maxRequestTime: 10000, handlers: { messages: {
   stateChanged: next => { state = next; render(); },
-  navigate: page => showScreen(page),
 } } });
 new Electroview({ rpc });
-function showError(message: string | null) {
-  const banner = el("error-banner"); banner.hidden = !message; banner.textContent = message || "";
+
+function showError(message: string | null, inDialog = false) {
+  const banner = el(inDialog ? "dialog-error" : "error-banner");
+  banner.hidden = !message; banner.textContent = message || "";
 }
-function showScreen(page: "console" | "settings") {
-  if (page === "settings") { draft = { ...state.settings }; renderDraft(); }
-  document.querySelectorAll<HTMLElement>(".screen").forEach(s => s.classList.toggle("active", s.id === `${page}-screen`));
-  document.querySelectorAll<HTMLElement>(".nav-item").forEach(s => s.classList.toggle("active", s.dataset.go === page));
+function formatTime(seconds: number) {
+  return String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
 }
-function renderDraft() {
-  for (const [name, value] of [["stand", draft.standEveryMin], ["water", draft.waterEveryMin]] as const) {
-    el<HTMLInputElement>(`${name}-range`).value = String(value);
-    el<HTMLInputElement>(`${name}-number`).value = String(value);
-    el(`${name}-value`).textContent = `${value} 分钟`;
+function makeButton(text: string, className: string, click: () => void) {
+  const button = document.createElement("button");
+  button.type = "button"; button.textContent = text; button.className = className;
+  button.addEventListener("click", click); return button;
+}
+function renderList() {
+  const list = el("reminder-list"); list.replaceChildren();
+  for (const reminder of state.settings.reminders) {
+    const row = document.createElement("article");
+    row.className = "reminder-row" + (reminder.enabled ? "" : " disabled"); row.dataset.id = reminder.id;
+    const icon = document.createElement("div"); icon.className = "reminder-icon"; icon.innerHTML = reminderIcon(reminder.id);
+    const info = document.createElement("div"); info.className = "reminder-info";
+    const title = document.createElement("h3"); title.textContent = reminder.title;
+    const meta = document.createElement("div"); meta.className = "reminder-meta";
+    meta.textContent = "每 " + reminder.intervalMin + " 分钟 · " + reminder.durationSec + " 秒";
+    info.append(title, meta);
+    const actions = document.createElement("div"); actions.className = "row-actions";
+    const toggle = makeButton("", "enable-toggle", () => void action(async () => {
+      // Merge into the latest host state so editing one reminder cannot overwrite another.
+      const settings = structuredClone(state.settings);
+      const item = settings.reminders.find(r => r.id === reminder.id);
+      if (!item) throw new Error("提醒不存在");
+      item.enabled = !item.enabled;
+      state = await rpc.request.saveSettings(settings); render();
+    }));
+    toggle.setAttribute("role", "switch"); toggle.setAttribute("aria-checked", String(reminder.enabled));
+    toggle.setAttribute("aria-label", (reminder.enabled ? "关闭" : "开启") + reminder.title + "提醒");
+    const now = makeButton("立即提醒", "button remind-now", () => void action(async () => {
+      if (!await rpc.request.testReminder({ id: reminder.id })) throw new Error("已有提醒正在展示，请稍后再试。");
+    }));
+    now.setAttribute("aria-label", "立即提醒：" + reminder.title);
+    const settings = makeButton("设置", "button row-settings", () => openEditor(reminder.id));
+    settings.setAttribute("aria-label", "设置：" + reminder.title);
+    actions.append(toggle, now, settings); row.append(icon, info, actions); list.append(row);
   }
-  el<HTMLInputElement>("sound-toggle").checked = draft.sound;
 }
 function render() {
-  const stand = state.standRemaining <= state.waterRemaining;
-  const seconds = stand ? state.standRemaining : state.waterRemaining;
-  const interval = (stand ? state.settings.standEveryMin : state.settings.waterEveryMin) * 60;
-  el("countdown").textContent = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
-  el("count-ring").style.setProperty("--progress", `${Math.min(100, Math.max(0, seconds / interval * 100))}%`);
-  el("next-title").textContent = stand ? "起身走动提醒" : "喝水提醒";
-  el("next-desc").textContent = stand ? "到点后全屏显示 STAND UP 3 秒，站起来走动、伸展肩颈。" : "到点后全屏提醒补充水分，顺便离开座位活动一下。";
-  el("stand-summary").textContent = `每 ${state.settings.standEveryMin} 分钟`;
-  el("water-summary").textContent = `每 ${state.settings.waterEveryMin} 分钟`;
-  el("run-chip").classList.toggle("paused", !state.running);
-  el("run-text").textContent = state.running ? "计时中" : "已暂停";
-  el("pause-btn").textContent = state.running ? "暂停提醒" : "继续提醒";
-  el("side-sound").textContent = state.settings.sound ? "♪ 音效开启" : "音效关闭";
-  el("side-sound").classList.toggle("off", !state.settings.sound);
-  for (const key of ["total", "stand", "water"] as const) el(`stat-${key}`).textContent = String(state.stats[key]);
+  const enabled = state.settings.reminders.filter(r => r.enabled);
+  const next = enabled.reduce<ReminderDefinition | undefined>((best, r) => !best || (state.remaining[r.id] ?? Infinity) < (state.remaining[best.id] ?? Infinity) ? r : best, undefined);
+  el("next-title").textContent = next ? next.title : "暂无开启的提醒";
+  el("countdown").textContent = next ? formatTime(state.remaining[next.id] ?? 0) : "--:--";
+  el("run-state").textContent = !state.running ? "已暂停" : enabled.length ? "运行中" : "已关闭";
+  el("run-state").classList.toggle("paused", !state.running);
+  el("run-state").classList.toggle("idle", state.running && !enabled.length);
+  el("pause-btn").textContent = state.running ? "暂停" : "继续";
+  const fingerprint = JSON.stringify(state.settings);
+  if (fingerprint !== settingsFingerprint) { settingsFingerprint = fingerprint; renderList(); }
   showError(state.error);
+  syncDisabled();
+}
+function syncDisabled() {
+  document.querySelectorAll<HTMLButtonElement>("button").forEach(button => { button.disabled = busy || !loaded; });
+  el<HTMLButtonElement>("add-reminder").disabled ||= state.settings.reminders.length >= 32;
+  const silentPreview = document.querySelector<HTMLButtonElement>('[data-preview="none"]');
+  if (silentPreview) silentPreview.disabled = true;
 }
 async function action(fn: () => Promise<void>) {
-  if (busy) return;
-  busy = true;
-  document.querySelectorAll<HTMLButtonElement>("button").forEach(b => b.disabled = true);
-  try { await fn(); } catch (e) { showError(e instanceof Error ? e.message : "操作失败，请重试"); }
-  finally { busy = false; document.querySelectorAll<HTMLButtonElement>("button").forEach(b => b.disabled = false); }
+  if (busy || !loaded) return;
+  busy = true; syncDisabled(); showError(null, dialog.open);
+  try { await fn(); } catch (e) { showError(e instanceof Error ? e.message : "操作失败，请重试", dialog.open); }
+  finally { busy = false; syncDisabled(); }
 }
-document.querySelectorAll<HTMLElement>("[data-go]").forEach(button => button.addEventListener("click", () => showScreen(button.dataset.go as "console" | "settings")));
-for (const name of ["stand", "water"] as const) {
-  for (const suffix of ["range", "number"]) el<HTMLInputElement>(`${name}-${suffix}`).addEventListener("input", event => {
-    const input = event.target as HTMLInputElement;
-    const value = Number(input.value);
-    const min = name === "stand" ? 5 : 15;
-    const max = name === "stand" ? 120 : 180;
-    if (!Number.isInteger(value) || value < min || value > max) return;
-    draft[name === "stand" ? "standEveryMin" : "waterEveryMin"] = value;
-    el<HTMLInputElement>(`${name}-range`).value = String(value);
-    el<HTMLInputElement>(`${name}-number`).value = String(value);
-    el(`${name}-value`).textContent = `${value} 分钟`;
+function renderSoundOptions(selected: SoundId) {
+  const container = el("sound-options"); container.replaceChildren();
+  for (const option of [...SOUND_OPTIONS, { id: "none" as const, label: "静音" }]) {
+    const card = document.createElement("div"); card.className = "sound-option" + (option.id === selected ? " selected" : "");
+    const label = document.createElement("label");
+    const radio = document.createElement("input"); radio.type = "radio"; radio.name = "sound"; radio.value = option.id; radio.checked = option.id === selected;
+    radio.addEventListener("change", () => {
+      document.querySelectorAll<HTMLElement>(".sound-option").forEach(item => item.classList.toggle("selected", !!item.querySelector<HTMLInputElement>("input")?.checked));
+      if (radio.value === "none") void rpc.request.stopPreview();
+    });
+    label.append(radio, document.createTextNode(option.label)); card.append(label);
+    if (option.id !== "none") {
+      const preview = makeButton("试听", "preview", () => void action(async () => {
+        if (!await rpc.request.previewSound({ sound: option.id })) throw new Error("无法播放音效，请重试。");
+      }));
+      preview.setAttribute("aria-label", "试听" + option.label); preview.dataset.preview = option.id; card.append(preview);
+    }
+    container.append(card);
+  }
+}
+function updateDurationPresets() {
+  const duration = Number(el<HTMLInputElement>("duration-number").value);
+  document.querySelectorAll<HTMLElement>("[data-duration]").forEach(button => button.classList.toggle("selected", Number(button.dataset.duration) === duration));
+}
+function chooseBackground(id: string) {
+  if (!editing || busy) return;
+  editing.background = validateBackground(id);
+  document.querySelectorAll<HTMLButtonElement>("[data-background]").forEach(button => {
+    const selected = button.dataset.background === editing!.background;
+    button.setAttribute("aria-checked", String(selected)); button.tabIndex = selected ? 0 : -1;
   });
 }
-el<HTMLInputElement>("sound-toggle").addEventListener("change", event => draft.sound = (event.target as HTMLInputElement).checked);
-el("save-settings").addEventListener("click", () => void action(async () => {
-  const settings = validateSettings({ standEveryMin: Number(el<HTMLInputElement>("stand-number").value),
-    waterEveryMin: Number(el<HTMLInputElement>("water-number").value), sound: draft.sound });
-  state = await rpc.request.saveSettings(settings); render(); showScreen("console");
-}));
-el("cancel-settings").addEventListener("click", () => { draft = { ...state.settings }; showScreen("console"); });
+function renderBackgroundOptions() {
+  const container = el("background-options"); container.replaceChildren();
+  for (const option of BACKGROUND_OPTIONS) {
+    const button = makeButton("", "background-option", () => chooseBackground(option.id));
+    button.dataset.background = option.id; button.setAttribute("role", "radio");
+    button.setAttribute("aria-label", option.label);
+    const image = document.createElement("img"); image.src = backgroundImage(option.id, true); image.alt = "";
+    image.width = 640; image.height = 400;
+    const caption = document.createElement("span"); caption.className = "background-caption"; caption.textContent = option.label;
+    const check = document.createElement("span"); check.className = "background-check"; check.setAttribute("aria-hidden", "true"); check.textContent = "✓";
+    button.append(image, caption, check); container.append(button);
+    button.addEventListener("keydown", event => {
+      const move = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+      if (!move) return;
+      event.preventDefault();
+      const index = BACKGROUND_OPTIONS.findIndex(item => item.id === option.id);
+      const next = BACKGROUND_OPTIONS[(index + move + BACKGROUND_OPTIONS.length) % BACKGROUND_OPTIONS.length]!;
+      chooseBackground(next.id);
+      container.querySelector<HTMLButtonElement>('[data-background="' + next.id + '"]')?.focus();
+    });
+  }
+  chooseBackground(editing?.background ?? "1");
+}
+function switchSettingsTab(pictures: boolean) {
+  el("details-panel").hidden = pictures; el("pictures-panel").hidden = !pictures;
+  for (const [id, selected] of [["details-tab", !pictures], ["pictures-tab", pictures]] as const) {
+    el(id).setAttribute("aria-selected", String(selected)); el(id).tabIndex = selected ? 0 : -1;
+  }
+}
+el("details-tab").addEventListener("click", () => switchSettingsTab(false));
+el("pictures-tab").addEventListener("click", () => switchSettingsTab(true));
+for (const id of ["details-tab", "pictures-tab"]) el(id).addEventListener("keydown", event => {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  event.preventDefault(); const pictures = id === "details-tab";
+  switchSettingsTab(pictures); el(pictures ? "pictures-tab" : "details-tab").focus();
+});
+function openEditor(id?: string) {
+  if (busy || !loaded) return;
+  creating = !id;
+  const current = id ? state.settings.reminders.find(r => r.id === id) : undefined;
+  if (id && !current) return;
+  editing = current ? structuredClone(current) : { id: crypto.randomUUID(), title: "", message: "", intervalMin: 45, durationSec: 10, enabled: true, sound: "bell", background: "1" };
+  returnFocus = document.activeElement as HTMLElement;
+  const custom = editing.id !== "stand" && editing.id !== "water";
+  el("dialog-title").textContent = creating ? "添加提醒" : editing.title + "设置";
+  el("custom-fields").hidden = !custom;
+  el<HTMLInputElement>("reminder-name").value = editing.title;
+  el<HTMLInputElement>("interval-number").value = String(editing.intervalMin);
+  el<HTMLInputElement>("interval-range").max = String(Math.max(180, editing.intervalMin));
+  el<HTMLInputElement>("interval-range").value = String(editing.intervalMin);
+  el<HTMLInputElement>("duration-number").value = String(editing.durationSec);
+  el("delete-reminder").hidden = creating || !custom;
+  el("save-settings").textContent = creating ? "添加" : "保存";
+  showError(null, true); renderSoundOptions(editing.sound); updateDurationPresets();
+  renderBackgroundOptions(); switchSettingsTab(false);
+  dialog.showModal();
+  (custom ? el("reminder-name") : el("interval-number")).focus();
+}
+function closeEditor() {
+  dialog.close(); editing = null;
+  void rpc.request.stopPreview().catch(() => {});
+  if (returnFocus?.isConnected) returnFocus.focus(); else el("add-reminder").focus();
+}
 el("pause-btn").addEventListener("click", () => void action(async () => { state = await rpc.request.togglePause(); render(); }));
-function test(kind: ReminderKind) { void action(async () => { if (!await rpc.request.testReminder({ kind })) showError("提醒正在显示或无法创建，请稍后再试。"); }); }
-el("test-btn").addEventListener("click", () => test("stand"));
-el("test-water-btn").addEventListener("click", () => test("water"));
+el("add-reminder").addEventListener("click", () => openEditor());
+el("close-dialog").addEventListener("click", closeEditor);
+el("cancel-settings").addEventListener("click", closeEditor);
+dialog.addEventListener("cancel", event => { event.preventDefault(); if (!busy) closeEditor(); });
+el<HTMLInputElement>("interval-range").addEventListener("input", () => { el<HTMLInputElement>("interval-number").value = el<HTMLInputElement>("interval-range").value; });
+el<HTMLInputElement>("interval-number").addEventListener("input", () => {
+  const input = el<HTMLInputElement>("interval-number");
+  el<HTMLInputElement>("interval-range").max = String(Math.max(180, Math.min(1440, Number(input.value))));
+  el<HTMLInputElement>("interval-range").value = input.value;
+});
+document.querySelectorAll<HTMLElement>("[data-duration]").forEach(button => button.addEventListener("click", () => {
+  el<HTMLInputElement>("duration-number").value = button.dataset.duration!; updateDurationPresets();
+}));
+el("duration-number").addEventListener("input", updateDurationPresets);
+el("reminder-form").addEventListener("submit", event => {
+  event.preventDefault(); void action(async () => {
+    if (!editing) return;
+    const settings = structuredClone(state.settings);
+    const index = settings.reminders.findIndex(r => r.id === editing!.id);
+    if (!creating && index < 0) throw new Error("提醒已被删除，请关闭设置后重试。");
+    const sound = document.querySelector<HTMLInputElement>('input[name="sound"]:checked')!.value;
+    const reminder = validateReminder({ ...editing, enabled: index >= 0 ? settings.reminders[index]!.enabled : true,
+      title: el<HTMLInputElement>("reminder-name").value,
+      intervalMin: Number(el<HTMLInputElement>("interval-number").value), durationSec: Number(el<HTMLInputElement>("duration-number").value), sound,
+      background: validateBackground(editing.background) });
+    if (creating) settings.reminders.push(reminder); else settings.reminders[index] = reminder;
+    state = await rpc.request.saveSettings(validateSettings(settings)); render(); closeEditor();
+  });
+});
+el("delete-reminder").addEventListener("click", () => void action(async () => {
+  if (!editing || ["stand", "water"].includes(editing.id)) return;
+  const settings = { reminders: state.settings.reminders.filter(r => r.id !== editing!.id) };
+  state = await rpc.request.saveSettings(validateSettings(settings)); render(); closeEditor();
+}));
 render();
-void action(async () => {
-  state = await rpc.request.getState(); render();
-  if (location.hash === "#settings") showScreen("settings");
+void rpc.request.getState().then(next => { state = next; loaded = true; render(); }).catch(error => {
+  showError(error instanceof Error ? error.message : "无法读取提醒，请重启应用。");
 });

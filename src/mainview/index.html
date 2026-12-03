@@ -1,127 +1,45 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>StandUp</title><link rel="stylesheet" href="index.css"></head><body>
-    <section class="mac-window" aria-label="StandUp 应用">
-      <div class="titlebar">
-
-        <span class="window-title">StandUp.app</span>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StandUp</title><link rel="stylesheet" href="index.css"></head>
+<body>
+  <div class="titlebar" aria-hidden="true"></div>
+  <main>
+    <header class="page-head">
+      <h1>提醒</h1>
+      <div class="header-actions"><span id="run-state" class="status">运行中</span><button id="pause-btn" class="button subtle" type="button">暂停</button></div>
+    </header>
+    <div id="error-banner" class="error" role="alert" hidden></div>
+    <section class="next-reminder" aria-label="下一次提醒">
+      <div class="next-label"><span class="eyebrow">下一次提醒</span><h2 id="next-title">起立</h2></div>
+      <div id="countdown" class="countdown" aria-label="剩余时间">45:00</div>
+    </section>
+    <section id="reminder-list" class="reminder-list" aria-label="提醒列表"></section>
+    <button id="add-reminder" class="add-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>添加提醒</button>
+  </main>
+  <dialog id="reminder-dialog" aria-labelledby="dialog-title">
+    <form id="reminder-form" novalidate>
+      <header class="dialog-head"><h2 id="dialog-title">起立设置</h2><button id="close-dialog" class="icon-button" type="button" aria-label="关闭设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"></path></svg></button></header>
+      <div class="settings-tabs" role="tablist" aria-label="提醒设置">
+        <button id="details-tab" type="button" role="tab" aria-selected="true" aria-controls="details-panel">提醒设置</button>
+        <button id="pictures-tab" type="button" role="tab" aria-selected="false" aria-controls="pictures-panel" tabindex="-1">提醒图片</button>
       </div>
-      <div class="app-body">
-        <aside class="sidebar">
-          <div class="brand">
-            <div class="brand-mark">SU</div>
-            <div><strong>StandUp</strong><span>Move &amp; Hydrate</span></div>
-          </div>
-          <button class="nav-item active" type="button" data-go="console"><span class="nav-icon">◌</span>控制台</button>
-          <button class="nav-item" type="button" data-go="settings"><span class="nav-icon">⚙</span>提醒设置</button>
-          <div class="sidebar-foot">
-            <small>关窗后继续计时。<br>从菜单栏 SU 重新打开。</small>
-            <span class="sound-pill" id="side-sound">♪ 音效开启</span>
-          </div>
-        </aside>
-
-        <main><div class="error-banner" id="error-banner" role="alert" hidden></div>
-          <section class="screen active" id="console-screen">
-            <div class="screen-head">
-              <div>
-                <h2>今日控制台</h2>
-                <p>为专注工作留一点起身和喝水的时间。</p>
-              </div>
-              <span class="status-chip" id="run-chip"><span class="pulse"></span><span id="run-text">计时中</span></span>
-            </div>
-            <div class="console-grid">
-              <div class="card">
-                <h3>下一次提醒</h3>
-                <div class="countdown-wrap">
-                  <div class="ring" id="count-ring">
-                    <div class="ring-content">
-                      <strong id="countdown">45:00</strong>
-                      <span>剩余时间</span>
-                    </div>
-                  </div>
-                  <div class="next-info">
-                    <div class="label">即将触发</div>
-                    <h4 id="next-title">起身走动提醒</h4>
-                    <p id="next-desc">到点后应用进入全屏提醒层，展示 STAND UP 3 秒；若音效开启，会同时播放提示音。</p>
-                  </div>
-                </div>
-                <div class="schedule-list">
-                  <div class="schedule-row">
-                    <div><b>起立走动间隔</b><span>提醒离开座位、活动肩颈和腿部</span></div>
-                    <em id="stand-summary">每 45 分钟</em>
-                  </div>
-                  <div class="schedule-row">
-                    <div><b>喝水间隔</b><span>全屏提醒中同步提示补充水分</span></div>
-                    <em id="water-summary">每 60 分钟</em>
-                  </div>
-                </div>
-              </div>
-              <div class="card">
-                <h3>今日记录</h3>
-                <div class="stats">
-                  <div class="stat"><strong id="stat-total">0</strong><span>总提醒</span></div>
-                  <div class="stat"><strong id="stat-stand">0</strong><span>起身</span></div>
-                  <div class="stat"><strong id="stat-water">0</strong><span>喝水</span></div>
-                </div>
-                <div class="action-stack">
-                  <button class="action-btn primary" type="button" id="pause-btn">暂停提醒</button>
-                  <button class="action-btn" type="button" id="test-btn">立即测试全屏提醒</button>
-                  <button class="action-btn" type="button" id="test-water-btn">立即测试喝水提醒</button>
-                  <button class="action-btn" type="button" data-go="settings">打开设置</button>
-                </div>
-                <div class="hint">测试提醒不计入今日记录。关闭窗口不会停止计时，退出应用才会停止。</div>
-              </div>
-            </div>
-          </section>
-
-          <section class="screen" id="settings-screen">
-            <div class="screen-head">
-              <div>
-                <h2>提醒设置</h2>
-                <p>调整两个定时任务的间隔，并控制到点提示音。</p>
-              </div>
-              <span class="status-chip neutral"><span class="pulse"></span>本地配置</span>
-            </div>
-            <div class="settings-form">
-              <div class="setting-card">
-                <div class="setting-title">
-                  <div><h3>起立走动间隔</h3><p>建议 30–60 分钟，避免久坐但不过度打扰。</p></div>
-                  <span class="value-badge" id="stand-value">45 分钟</span>
-                </div>
-                <div class="range-row">
-                  <input type="range" id="stand-range" min="5" max="120" step="1" value="45" aria-label="起立走动间隔">
-                  <input type="number" id="stand-number" min="5" max="120" step="1" value="45" aria-label="起立走动间隔数字输入">
-                </div>
-              </div>
-              <div class="setting-card">
-                <div class="setting-title">
-                  <div><h3>喝水间隔</h3><p>可与起身提醒不同步，系统会先触发最早到期的任务。</p></div>
-                  <span class="value-badge" id="water-value">60 分钟</span>
-                </div>
-                <div class="range-row">
-                  <input type="range" id="water-range" min="15" max="180" step="1" value="60" aria-label="喝水间隔">
-                  <input type="number" id="water-number" min="15" max="180" step="1" value="60" aria-label="喝水间隔数字输入">
-                </div>
-              </div>
-              <div class="setting-card">
-                <div class="toggle-row">
-                  <div><h3>提示音效</h3><p style="margin:6px 0 0;color:var(--text-secondary);font-size:12.5px">关闭后仍会全屏展示 STAND UP，但不播放声音。</p></div>
-                  <label class="switch" aria-label="提示音效">
-                    <input type="checkbox" id="sound-toggle" checked>
-                    <span class="slider"></span>
-                  </label>
-                </div>
-              </div>
-              <div class="setting-card">
-                <div class="fixed-note"><span>全屏提醒持续时间</span><strong>固定 3 秒 · 可主动关闭</strong></div>
-              </div>
-              <div class="form-actions">
-                <button class="action-btn" type="button" id="cancel-settings">取消</button>
-                <button class="action-btn primary" type="button" id="save-settings">保存并返回控制台</button>
-              </div>
-            </div>
-          </section>
-        </main>
+      <div class="dialog-content">
+        <div id="dialog-error" class="error" role="alert" hidden></div>
+        <section id="details-panel" class="settings-panel" role="tabpanel" aria-labelledby="details-tab">
+        <div id="custom-fields" class="custom-fields" hidden>
+          <label class="field">名称<input id="reminder-name" type="text" maxlength="40" placeholder="例如：休息眼睛" autocomplete="off"></label>
+        </div>
+        <fieldset><legend>提醒间隔</legend><div class="number-line"><input id="interval-range" type="range" min="1" max="180" value="45" aria-label="提醒间隔滑块"><div class="number-input"><input id="interval-number" type="number" min="1" max="1440" step="1" value="45" aria-label="提醒间隔"><span>分钟</span></div></div></fieldset>
+        <fieldset><legend>持续时间</legend><div class="duration-options" id="duration-presets"><button type="button" data-duration="5">5 秒</button><button type="button" data-duration="10">10 秒</button><button type="button" data-duration="20">20 秒</button><button type="button" data-duration="30">30 秒</button><div class="number-input"><input id="duration-number" type="number" min="1" max="300" step="1" value="10" aria-label="提醒持续时间"><span>秒</span></div></div></fieldset>
+        <fieldset><legend>音效</legend><div id="sound-options" class="sound-options"></div></fieldset>
+        </section>
+        <section id="pictures-panel" role="tabpanel" aria-labelledby="pictures-tab" hidden>
+          <div id="background-options" class="background-options" role="radiogroup" aria-label="提醒图片"></div>
+        </section>
       </div>
-
-</section><script type="module" src="index.js"></script></body></html>
+      <footer class="dialog-footer"><button id="delete-reminder" class="button danger" type="button" hidden>删除提醒</button><div class="form-actions"><button id="cancel-settings" class="button" type="button">取消</button><button id="save-settings" class="button primary" type="submit">保存</button></div></footer>
+    </form>
+  </dialog>
+  <script type="module" src="index.js"></script>
+</body>
+</html>

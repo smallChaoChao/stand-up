@@ -1,16 +1,17 @@
-import type { Settings, Snapshot, ReminderKind, ReminderSession } from "./model";
-
+import type { Settings, Snapshot, ReminderSession, SoundId } from "./model";
 export type ConsoleRPC = {
   bun: {
     requests: {
       getState: { params: undefined; response: Snapshot };
       saveSettings: { params: Settings; response: Snapshot };
       togglePause: { params: undefined; response: Snapshot };
-      testReminder: { params: { kind: ReminderKind }; response: boolean };
+      testReminder: { params: { id: string }; response: boolean };
+      previewSound: { params: { sound: SoundId }; response: boolean };
+      stopPreview: { params: undefined; response: boolean };
     };
     messages: {};
   };
-  webview: { requests: {}; messages: { stateChanged: Snapshot; navigate: "console" | "settings" } };
+  webview: { requests: {}; messages: { stateChanged: Snapshot } };
 };
 export type ReminderRPC = {
   bun: {
@@ -18,6 +19,7 @@ export type ReminderRPC = {
       getReminder: { params: undefined; response: ReminderSession | null };
       ready: { params: { id: string }; response: boolean };
       dismiss: { params: { id: string }; response: boolean };
+      loadFailed: { params: { id: string }; response: boolean };
     };
     messages: {};
   };
