@@ -90,15 +90,17 @@ describe("Scheduler", () => {
 describe("Settings validation", () => {
   test("older per-item settings migrate to an image without losing their intervals", () => {
     const value = { reminders: defaultSettings().reminders.map(({ background: _background, ...r }) => r) };
-    expect(validateSettings(value).reminders.map(r => r.background)).toEqual(["1", "1"]);
-    expect(validateBackground("classic")).toBe("1");
+    expect(validateSettings(value).reminders.map(r => r.background)).toEqual(["9", "9"]);
+    expect(validateBackground("classic")).toBe("9");
     expect(validateBackground("12")).toBe("12");
     expect(() => validateBackground("../ref/icon.png")).toThrow("提醒图片");
   });
   test("background assets resolve correctly across native views hosts and web previews", () => {
-    expect(new URL(backgroundImage("1"), "views://reminderview/index.html").href).toBe("views://reminderview/backgrounds/1.png");
-    expect(new URL(backgroundImage("12", true), "views://mainview/index.html").href).toBe("views://mainview/backgrounds/12.jpg");
-    expect(BACKGROUND_OPTIONS).toHaveLength(12);
+    expect(new URL(backgroundImage("1", false, "views://reminderview/index.html"), "views://reminderview/index.html").href).toBe("views://assets/backgrounds/1.png");
+    expect(new URL(backgroundImage("12", true, "views://mainview/index.html"), "views://mainview/index.html").href).toBe("views://assets/backgrounds/12.png");
+    expect(new URL(backgroundImage("12", false, "http://127.0.0.1/views/mainview/index.html"), "http://127.0.0.1/views/mainview/index.html").href).toBe("http://127.0.0.1/views/assets/backgrounds/12.png");
+    expect(BACKGROUND_OPTIONS.length).toBeGreaterThanOrEqual(20);
+    expect(defaultSettings().reminders.map(r => r.background)).toEqual(["9", "9"]);
   });
   test("ships two enabled defaults with independent audio and a ten-second duration", () => {
     expect(defaultSettings().reminders.map(r => [r.id, r.enabled, r.durationSec])).toEqual([["stand", true, 10], ["water", true, 10]]);
@@ -132,7 +134,7 @@ describe("Store", () => {
     const reopened = new Store(dir);
     expect(reopened.settings).toEqual(value);
     expect(reopened.stats).toMatchObject({ total: 2, stand: 0, water: 1 });
-    expect(JSON.parse(readFileSync(store.path, "utf8")).version).toBe(2);
+    expect(JSON.parse(readFileSync(store.path, "utf8")).version).toBe(3);
   });
   test("migrates version one without overwriting the original until settings are saved", () => {
     const dir = makeTempDir(), file = join(dir, "state.json");

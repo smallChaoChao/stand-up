@@ -22,7 +22,7 @@ function finish(error?: string) {
   writeFileSync(reportPath, JSON.stringify({ results, errors }, null, 2));
   currentWindow?.close(); Utils.quit();
 }
-const timeout = setTimeout(() => finish("Native image verification timed out"), 20000);
+const timeout = setTimeout(() => finish("Native image verification timed out"), Math.max(20000, BACKGROUND_OPTIONS.length * 2000));
 function next(index: number) {
   if (index >= BACKGROUND_OPTIONS.length) { clearTimeout(timeout); finish(); return; }
   const option = BACKGROUND_OPTIONS[index]!;
@@ -44,7 +44,7 @@ function next(index: number) {
     dismiss: ({ id }) => {
       if (id.startsWith("inspect:")) {
         const info = JSON.parse(id.slice(8)) as { source: string; width: number; hidden: boolean; background: string; overlays: number };
-        if (info.width !== 2560 || info.hidden || info.background !== option.id || info.overlays !== 0 || !info.source.endsWith("/backgrounds/" + option.id + ".png")) {
+        if (info.width <= 0 || info.hidden || info.background !== option.id || info.overlays !== 0 || !decodeURIComponent(info.source).endsWith("/backgrounds/" + option.file)) {
           finish("Wrong native image: " + JSON.stringify(info)); return false;
         }
         results.push({ background: option.id, source: info.source, width: info.width, dismissedBy: null });

@@ -6,6 +6,7 @@ const path = require("node:path");
 const assert = require("node:assert/strict");
 const repoRoot = path.resolve(__dirname, "../..");
 const screenshotDir = path.join(__dirname, "screenshots");
+const catalog = JSON.parse(readFileSync(path.join(repoRoot, "src/shared/background-catalog.generated.json"), "utf8"));
 function resolveAppRoot() {
   if (process.env.E2E_APP_ROOT) return path.resolve(process.env.E2E_APP_ROOT);
   const buildDir = path.join(repoRoot, "build");
@@ -26,7 +27,7 @@ const server = createServer((request, response) => {
     const pathname = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
     const file = path.resolve(root, "." + pathname);
     if (!file.startsWith(root + path.sep)) { response.writeHead(403).end(); return; }
-    const mime = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".wav": "audio/wav" };
+    const mime = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".avif": "image/avif", ".wav": "audio/wav" };
     const data = readFileSync(file);
     response.writeHead(200, { "Content-Type": mime[path.extname(file)] || "application/octet-stream" });
     response.end(data);
@@ -36,8 +37,8 @@ function bridge({ mode, reminderId = "stand", background }) {
   window.__electrobun = {};
   window.testRequests = [];
   const defaults = [
-    { id: "stand", title: "起立", message: "站起来，舒展一下身体。", intervalMin: 45, durationSec: 10, enabled: true, sound: "bell", background: "1" },
-    { id: "water", title: "喝水", message: "喝一口水，补充一点能量。", intervalMin: 60, durationSec: 10, enabled: true, sound: "ripple", background: "5" },
+    { id: "stand", title: "起立", message: "站起来，舒展一下身体。", intervalMin: 45, durationSec: 10, enabled: true, sound: "bell", background: "9" },
+    { id: "water", title: "喝水", message: "喝一口水，补充一点能量。", intervalMin: 60, durationSec: 10, enabled: true, sound: "ripple", background: "9" },
   ];
   const state = { settings: JSON.parse(localStorage.getItem("test-settings") || "null") || { reminders: defaults },
     running: true, remaining: { stand: 2700, water: 3600 }, stats: { date: "2026-12-03", total: 0, stand: 0, water: 0 }, error: null };
@@ -91,7 +92,7 @@ async function assertNoHorizontalOverflow(page) {
     const base = "http://127.0.0.1:" + server.address().port;
     const localChrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
     browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM || (existsSync(localChrome) ? localChrome : chromium.executablePath()) });
-    const page = await browser.newPage({ viewport: { width: 850, height: 640 } });
+    const page = await browser.newPage({ viewport: { width: 920, height: 700 } });
     page.on("pageerror", e => errors.push(e.message));
     await page.addInitScript(bridge, { mode: "console" });
     await page.goto(base + "/views/mainview/index.html");
@@ -135,23 +136,42 @@ async function assertNoHorizontalOverflow(page) {
     await page.locator("#interval-number").fill("30");
     await page.locator("#duration-number").fill("25");
     await page.getByLabel("清晨", { exact: true }).check();
-    await page.getByRole("tab", { name: "提醒图片", exact: true }).click();
-    assert.equal(await page.getByRole("radio").count(), 12);
-    await page.getByRole("radio", { name: "鼠尾草", exact: true }).click();
-    await page.waitForFunction(() => [...document.querySelectorAll('.background-option img')].every(image => image.complete && image.naturalWidth > 0));
+    await page.getByRole("tab", { name: "提醒画面", exact: true }).click();
+    assert.equal(await page.getByRole("radio").count(), catalog.length);
+    assert.equal(await page.locator('[data-background="9"]').getAttribute("aria-checked"), "true");
+    for (let offset = 0; offset < catalog.length; offset++) {
+      const button = page.locator('[data-background]').nth(offset);
+      await button.scrollIntoViewIfNeeded();
+      await button.locator('img').evaluate(image => new Promise((resolve, reject) => {
+        if (image.complete && image.naturalWidth > 0) resolve();
+        else { image.addEventListener('load', resolve, {once:true}); image.addEventListener('error', reject, {once:true}); }
+      }));
+    }
+    assert.equal(await page.locator('.dialog-content').evaluate(e => e.scrollHeight > e.clientHeight), true);
+    await page.locator('[data-background="20"]').click();
+    assert.equal(await page.locator('[data-background="20"]').getAttribute('aria-checked'), 'true');
+    assert.equal(await page.locator('#save-settings').isVisible(), true);
+    await page.locator('[data-background="3"]').click();
+    await page.locator('.dialog-content').evaluate(e => e.scrollTop = 0);
     await page.screenshot({ path: path.join(screenshotDir, "background-picker.png") });
-    await page.getByRole("tab", { name: "提醒设置", exact: true }).click();
+    passed.push('dynamic gallery count, default 9, lazy images, scroll to final artwork and visible save controls');
+    await page.getByRole("tab", { name: "节奏与音效", exact: true }).click();
     for (const sound of ["轻铃", "水滴", "清晨", "木音"]) await page.getByRole("button", { name: "试听" + sound, exact: true }).click();
+    await page.waitForFunction(() => !document.getElementById("save-settings").disabled);
+    await page.locator(".sound-option").last().scrollIntoViewIfNeeded();
+    assert.equal(await page.locator(".sound-option").last().evaluate(e => e.getBoundingClientRect().bottom <= document.querySelector(".dialog-content").getBoundingClientRect().bottom), true);
+    assert.equal(await page.getByLabel("静音", { exact: true }).isVisible(), true);
+    assert.equal(await page.locator("#save-settings").isVisible(), true);
     await page.screenshot({ path: path.join(screenshotDir, "settings.png") });
     await page.getByRole("button", { name: "保存", exact: true }).click();
     await page.waitForFunction(() => !document.getElementById("reminder-dialog").open);
     assert.match(await page.locator('[data-id="stand"] .reminder-meta').innerText(), /30 分钟 · 25 秒/);
     assert.equal(await page.evaluate(() => window.testHost.state.settings.reminders[0].background), "3");
-    assert.equal(await page.evaluate(() => window.testHost.state.settings.reminders[1].background), "5");
+    assert.equal(await page.evaluate(() => window.testHost.state.settings.reminders[1].background), "9");
     await page.getByRole("button", { name: "设置：起立", exact: true }).click();
-    await page.getByRole("tab", { name: "提醒图片", exact: true }).click();
-    assert.equal(await page.getByRole("radio", { name: "鼠尾草", exact: true }).getAttribute("aria-checked"), "true");
-    await page.getByRole("radio", { name: "深空", exact: true }).click();
+    await page.getByRole("tab", { name: "提醒画面", exact: true }).click();
+    assert.equal(await page.getByRole("radio", { name: "向上生长", exact: true }).getAttribute("aria-checked"), "true");
+    await page.getByRole("radio", { name: "傍晚", exact: true }).click();
     await page.getByRole("button", { name: "取消", exact: true }).click();
     assert.equal(await page.evaluate(() => window.testHost.state.settings.reminders[0].background), "3");
     assert.deepEqual(await page.evaluate(() => window.testRequests.filter(r => r.method === "previewSound").map(r => r.params.sound)), ["bell", "ripple", "dawn", "wood"]);
@@ -194,22 +214,23 @@ async function assertNoHorizontalOverflow(page) {
 
     await page.setViewportSize({ width: 560, height: 700 }); await assertNoHorizontalOverflow(page);
     await page.screenshot({ path: path.join(screenshotDir, "compact.png") });
-    await page.setViewportSize({ width: 850, height: 640 });
+    await page.setViewportSize({ width: 920, height: 700 });
     await page.getByRole("button", { name: "设置：休息眼睛", exact: true }).click();
     await page.getByRole("button", { name: "删除提醒", exact: true }).click();
     await page.waitForFunction(() => !document.getElementById("reminder-dialog").open);
     assert.equal(await page.locator(".reminder-row").count(), 2);
     passed.push("compact layout and delete custom reminder");
 
-    for (let index = 1; index <= 12; index++) {
+    for (const [offset, option] of catalog.entries()) {
+      const index = offset + 1;
       const id = index % 3 === 0 ? "water" : index % 3 === 1 ? "stand" : "eyes";
       const reminderPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
       reminderPage.on("pageerror", e => errors.push(e.message));
-      await reminderPage.addInitScript(bridge, { mode: "reminder", reminderId: id, background: String(index) });
+      await reminderPage.addInitScript(bridge, { mode: "reminder", reminderId: id, background: option.id });
       await reminderPage.goto(base + "/views/reminderview/index.html");
       await reminderPage.waitForFunction(() => window.testRequests.some(r => r.method === "ready"));
-      assert.equal(await reminderPage.locator("body").getAttribute("data-background"), String(index));
-      assert.equal(await reminderPage.locator("#background-image").evaluate(image => image.naturalWidth), 2560);
+      assert.equal(await reminderPage.locator("body").getAttribute("data-background"), option.id);
+      assert.equal(await reminderPage.locator("#background-image").evaluate(image => image.naturalWidth > 0), true);
       assert.equal(await reminderPage.locator("button, h1, p, .countdown").count(), 0);
       assert.equal((await reminderPage.locator("body").innerText()).trim(), "");
       await reminderPage.screenshot({ path: path.join(screenshotDir, "background-" + index + ".png") });
@@ -222,7 +243,7 @@ async function assertNoHorizontalOverflow(page) {
       await reminderPage.mouse.move(30, 30);
       assert.equal(await reminderPage.evaluate(() => window.testRequests.some(r => r.method === "dismiss")), false);
       if (index % 4 === 0) {
-        await reminderPage.keyboard.press(["a", "Space", "Escape"][index / 4 - 1]);
+        await reminderPage.keyboard.press(["a", "Space", "Escape"][(index / 4 - 1) % 3]);
       } else {
         const button = ["left", "right", "middle"][(index % 4) - 1];
         // The first image uses an ultrawide viewport: click its letterbox margin as well.
@@ -232,7 +253,7 @@ async function assertNoHorizontalOverflow(page) {
       assert.equal(await reminderPage.evaluate(() => window.testRequests.filter(r => r.method === "dismiss").length), 1);
       await reminderPage.close();
     }
-    passed.push("all twelve images close by keys or left/right/middle mouse clicks, including image margins");
+    passed.push("all " + catalog.length + " images close by keys or left/right/middle mouse clicks, including image margins");
     const pausedFrames = await browser.newPage();
     await pausedFrames.addInitScript(() => { window.requestAnimationFrame = () => 0; });
     await pausedFrames.addInitScript(bridge, { mode: "reminder", background: "3" });
@@ -242,7 +263,7 @@ async function assertNoHorizontalOverflow(page) {
     await pausedFrames.close();
     passed.push("image readiness does not depend on animation frames in hidden windows");
     const broken = await browser.newPage();
-    await broken.route("**/reminderview/backgrounds/8.png", route => route.abort());
+    await broken.route("**/assets/backgrounds/8.png", route => route.abort());
     await broken.addInitScript(bridge, { mode: "reminder", background: "8" });
     await broken.goto(base + "/views/reminderview/index.html");
     await broken.waitForFunction(() => window.testRequests.some(r => r.method === "loadFailed"));

@@ -51,8 +51,9 @@ function openMain() {
     stopPreview: () => { preview.stop(); return true; },
   } } });
   mainWindow = new BrowserWindow({
-    title: "StandUp", url: "views://mainview/index.html", frame: { width: 850, height: 640 },
-    renderer: "native", titleBarStyle: "hiddenInset", rpc,
+    title: "StandUp", url: "views://mainview/index.html", frame: { width: 920, height: 720 },
+    // A native titlebar stays draggable even while the HTML editor is modal.
+    renderer: "native", titleBarStyle: "default", rpc,
     allowedProtocols: { views: true, appData: false },
   });
   mainWindow.on("close", () => { preview.stop(); mainWindow = null; });
