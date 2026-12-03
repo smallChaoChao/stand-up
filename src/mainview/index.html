@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>StandUp</title><link rel="stylesheet" href="index.css"></head><body>
+    <section class="mac-window" aria-label="StandUp 应用">
+      <div class="titlebar">
+
+        <span class="window-title">StandUp.app</span>
+      </div>
+      <div class="app-body">
+        <aside class="sidebar">
+          <div class="brand">
+            <div class="brand-mark">SU</div>
+            <div><strong>StandUp</strong><span>Move &amp; Hydrate</span></div>
+          </div>
+          <button class="nav-item active" type="button" data-go="console"><span class="nav-icon">◌</span>控制台</button>
+          <button class="nav-item" type="button" data-go="settings"><span class="nav-icon">⚙</span>提醒设置</button>
+          <div class="sidebar-foot">
+            <small>关窗后继续计时。<br>从菜单栏 SU 重新打开。</small>
+            <span class="sound-pill" id="side-sound">♪ 音效开启</span>
+          </div>
+        </aside>
+
+        <main><div class="error-banner" id="error-banner" role="alert" hidden></div>
+          <section class="screen active" id="console-screen">
+            <div class="screen-head">
+              <div>
+                <h2>今日控制台</h2>
+                <p>为专注工作留一点起身和喝水的时间。</p>
+              </div>
+              <span class="status-chip" id="run-chip"><span class="pulse"></span><span id="run-text">计时中</span></span>
+            </div>
+            <div class="console-grid">
+              <div class="card">
+                <h3>下一次提醒</h3>
+                <div class="countdown-wrap">
+                  <div class="ring" id="count-ring">
+                    <div class="ring-content">
+                      <strong id="countdown">45:00</strong>
+                      <span>剩余时间</span>
+                    </div>
+                  </div>
+                  <div class="next-info">
+                    <div class="label">即将触发</div>
+                    <h4 id="next-title">起身走动提醒</h4>
+                    <p id="next-desc">到点后应用进入全屏提醒层，展示 STAND UP 3 秒；若音效开启，会同时播放提示音。</p>
+                  </div>
+                </div>
+                <div class="schedule-list">
+                  <div class="schedule-row">
+                    <div><b>起立走动间隔</b><span>提醒离开座位、活动肩颈和腿部</span></div>
+                    <em id="stand-summary">每 45 分钟</em>
+                  </div>
+                  <div class="schedule-row">
+                    <div><b>喝水间隔</b><span>全屏提醒中同步提示补充水分</span></div>
+                    <em id="water-summary">每 60 分钟</em>
+                  </div>
+                </div>
+              </div>
+              <div class="card">
+                <h3>今日记录</h3>
+                <div class="stats">
+                  <div class="stat"><strong id="stat-total">0</strong><span>总提醒</span></div>
+                  <div class="stat"><strong id="stat-stand">0</strong><span>起身</span></div>
+                  <div class="stat"><strong id="stat-water">0</strong><span>喝水</span></div>
+                </div>
+                <div class="action-stack">
+                  <button class="action-btn primary" type="button" id="pause-btn">暂停提醒</button>
+                  <button class="action-btn" type="button" id="test-btn">立即测试全屏提醒</button>
+                  <button class="action-btn" type="button" id="test-water-btn">立即测试喝水提醒</button>
+                  <button class="action-btn" type="button" data-go="settings">打开设置</button>
+                </div>
+                <div class="hint">测试提醒不计入今日记录。关闭窗口不会停止计时，退出应用才会停止。</div>
+              </div>
+            </div>
+          </section>
+
+          <section class="screen" id="settings-screen">
+            <div class="screen-head">
+              <div>
+                <h2>提醒设置</h2>
+                <p>调整两个定时任务的间隔，并控制到点提示音。</p>
+              </div>
+              <span class="status-chip neutral"><span class="pulse"></span>本地配置</span>
+            </div>
+            <div class="settings-form">
+              <div class="setting-card">
+                <div class="setting-title">
+                  <div><h3>起立走动间隔</h3><p>建议 30–60 分钟，避免久坐但不过度打扰。</p></div>
+                  <span class="value-badge" id="stand-value">45 分钟</span>
+                </div>
+                <div class="range-row">
+                  <input type="range" id="stand-range" min="5" max="120" step="1" value="45" aria-label="起立走动间隔">
+                  <input type="number" id="stand-number" min="5" max="120" step="1" value="45" aria-label="起立走动间隔数字输入">
+                </div>
+              </div>
+              <div class="setting-card">
+                <div class="setting-title">
+                  <div><h3>喝水间隔</h3><p>可与起身提醒不同步，系统会先触发最早到期的任务。</p></div>
+                  <span class="value-badge" id="water-value">60 分钟</span>
+                </div>
+                <div class="range-row">
+                  <input type="range" id="water-range" min="15" max="180" step="1" value="60" aria-label="喝水间隔">
+                  <input type="number" id="water-number" min="15" max="180" step="1" value="60" aria-label="喝水间隔数字输入">
+                </div>
+              </div>
+              <div class="setting-card">
+                <div class="toggle-row">
+                  <div><h3>提示音效</h3><p style="margin:6px 0 0;color:var(--text-secondary);font-size:12.5px">关闭后仍会全屏展示 STAND UP，但不播放声音。</p></div>
+                  <label class="switch" aria-label="提示音效">
+                    <input type="checkbox" id="sound-toggle" checked>
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+              <div class="setting-card">
+                <div class="fixed-note"><span>全屏提醒持续时间</span><strong>固定 3 秒 · 可主动关闭</strong></div>
+              </div>
+              <div class="form-actions">
+                <button class="action-btn" type="button" id="cancel-settings">取消</button>
+                <button class="action-btn primary" type="button" id="save-settings">保存并返回控制台</button>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+
+</section><script type="module" src="index.js"></script></body></html>
