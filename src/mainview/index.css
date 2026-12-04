@@ -291,7 +291,7 @@ main {
 .app-foot {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 20px;
   padding-top: 18px;
   margin-top: 14px;
@@ -299,6 +299,10 @@ main {
   color: var(--faint);
   font-size: 10px;
   letter-spacing: 0.14em;
+}
+.app-foot .reminder-hint {
+  letter-spacing: normal;
+  line-height: 1.6;
 }
 .error {
   color: var(--danger);

@@ -73,7 +73,12 @@ export class ReminderWindows {
         this.windows.push(win);
         win.setAlwaysOnTop(true);
         win.setVisibleOnAllWorkspaces(true);
-        win.on("keyDown", () => this.dismiss(session.id));
+        // Native key codes are platform-specific: macOS Space is kVK_Space (49).
+        // Other platforms rely on the focused WebView's code/key-based handler.
+        win.on("keyDown", event => {
+          const key = (event as { data?: { keyCode?: number; isRepeat?: boolean } }).data;
+          if (process.platform === "darwin" && key?.keyCode === 49 && !key.isRepeat) this.dismiss(session.id);
+        });
         win.on("close", () => { if (this.session?.id === session.id) this.dismiss(session.id); });
       }
       // Fail closed if a WebView cannot load; never leave a blocking blank window.

@@ -15,7 +15,7 @@ function dismiss() {
 }
 document.addEventListener("keydown", event => {
   event.preventDefault();
-  if (!event.repeat) dismiss();
+  if (!event.repeat && (event.code === "Space" || event.key === " " || event.key === "Spacebar")) dismiss();
 });
 document.addEventListener("mousedown", event => {
   event.preventDefault();

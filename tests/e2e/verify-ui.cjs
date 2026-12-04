@@ -105,7 +105,8 @@ async function assertNoHorizontalOverflow(page) {
     assert.equal(await page.locator(".sidebar").count(), 0);
     assert.equal(await page.getByText("立即测试全屏提醒").count(), 0);
     assert.equal(await page.getByText(/点击任意位置或按任意键/).count(), 0);
-    assert.equal(await page.locator(".app-foot").innerText(), "STAND UP");
+    assert.equal(await page.locator(".app-foot .reminder-hint").innerText(), "全屏提醒时，键盘空格或鼠标点击可立即退出提醒");
+    assert.equal(await page.locator(".app-foot").innerText(), "全屏提醒时，键盘空格或鼠标点击可立即退出提醒\nSTAND UP");
     await page.screenshot({ path: path.join(screenshotDir, "reminders.png") });
     passed.push("two defaults and simplified interface");
 
@@ -308,7 +309,7 @@ async function assertNoHorizontalOverflow(page) {
       await reminderPage.mouse.move(30, 30);
       assert.equal(await reminderPage.evaluate(() => window.testRequests.some(r => r.method === "dismiss")), false);
       if (index % 4 === 0) {
-        await reminderPage.keyboard.press(["a", "Space", "Escape"][(index / 4 - 1) % 3]);
+        await reminderPage.keyboard.press("Space");
       } else {
         const button = ["left", "right", "middle"][(index % 4) - 1];
         // The first image uses an ultrawide viewport: click its letterbox margin as well.
@@ -318,7 +319,22 @@ async function assertNoHorizontalOverflow(page) {
       assert.equal(await reminderPage.evaluate(() => window.testRequests.filter(r => r.method === "dismiss").length), 1);
       await reminderPage.close();
     }
-    passed.push("all " + catalog.length + " images close by keys or left/right/middle mouse clicks, including image margins");
+    passed.push("all " + catalog.length + " images close by Space or left/right/middle mouse clicks, including image margins");
+    for (const [label, key] of [["letter key", "a"], ["Escape", "Escape"], ["Enter", "Enter"], ["arrow key", "ArrowRight"], ["Tab", "Tab"]]) {
+      const keysPage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+      keysPage.on("pageerror", e => errors.push(e.message));
+      await keysPage.addInitScript(bridge, { mode: "reminder", background: "3" });
+      await keysPage.goto(base + "/views/reminderview/index.html");
+      await keysPage.waitForFunction(() => window.testRequests.some(r => r.method === "ready"));
+      assert.equal(await keysPage.evaluate(() => window.testRequests.some(r => r.method === "dismiss")), false);
+      await keysPage.keyboard.press(key);
+      await keysPage.waitForTimeout(120);
+      assert.equal(await keysPage.evaluate(() => window.testRequests.some(r => r.method === "dismiss")), false);
+      await keysPage.keyboard.press("Space");
+      await keysPage.waitForFunction(() => window.testRequests.some(r => r.method === "dismiss"));
+      await keysPage.close();
+      passed.push("non-Space key does not dismiss, Space still does: " + label);
+    }
     const pausedFrames = await browser.newPage();
     await pausedFrames.addInitScript(() => { window.requestAnimationFrame = () => 0; });
     await pausedFrames.addInitScript(bridge, { mode: "reminder", background: "3" });
