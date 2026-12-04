@@ -97,6 +97,9 @@ async function assertNoHorizontalOverflow(page) {
     await page.addInitScript(bridge, { mode: "console" });
     await page.goto(base + "/views/mainview/index.html");
     await page.waitForFunction(() => !document.getElementById("add-reminder").disabled);
+    assert.equal(await page.locator(".page-head h1").innerText(), "STAND UP");
+    assert.equal(await page.locator(".page-head h1").evaluate(e => e.getBoundingClientRect().width > 80), true);
+    assert.equal(await page.getByText("提醒", { exact: true }).filter({ has: page.locator(".page-head") }).count(), 0);
     assert.equal(await page.locator(".reminder-row").count(), 2);
     assert.equal(await page.locator("#countdown").innerText(), "45:00");
     assert.equal(await page.locator(".sidebar").count(), 0);

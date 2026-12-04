@@ -71,9 +71,9 @@ main {
   border-bottom: 1px solid var(--rule);
 }
 .page-head h1 {
-  margin: 8px 0 0;
-  font-size: 28px;
-  font-weight: 450;
+  margin: 0;
+  font-size: 32px;
+  font-weight: 550;
   letter-spacing: -0.035em;
 }
 .eyebrow {
