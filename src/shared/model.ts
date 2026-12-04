@@ -1,4 +1,4 @@
-import { validateBackground } from "./backgrounds";
+import { validateBackground, DEFAULT_BACKGROUND, BACKGROUND_OPTIONS } from "./backgrounds";
 import type { BackgroundId } from "./backgrounds";
 
 export const SOUND_OPTIONS = [
@@ -20,8 +20,8 @@ export interface ReminderDefinition {
 }
 export interface Settings { reminders: ReminderDefinition[] }
 export const DEFAULT_SETTINGS: Settings = { reminders: [
-  { id: "stand", title: "起立", message: "站起来，舒展一下身体。", intervalMin: 45, durationSec: 10, enabled: true, sound: "bell", background: "1" },
-  { id: "water", title: "喝水", message: "喝一口水，补充一点能量。", intervalMin: 60, durationSec: 10, enabled: true, sound: "ripple", background: "5" },
+  { id: "stand", title: "起立", message: "站起来，舒展一下身体。", intervalMin: 45, durationSec: 10, enabled: true, sound: "bell", background: DEFAULT_BACKGROUND },
+  { id: "water", title: "喝水", message: "喝一口水，补充一点能量。", intervalMin: 60, durationSec: 10, enabled: true, sound: "ripple", background: DEFAULT_BACKGROUND },
 ] };
 export function defaultSettings(): Settings { return structuredClone(DEFAULT_SETTINGS); }
 export interface DailyStats { date: string; total: number; stand: number; water: number }
@@ -70,6 +70,16 @@ export function validateSettings(value: unknown): Settings {
   if (new Set(reminders.map(r => r.id)).size !== reminders.length) throw new Error("提醒标识不能重复");
   if (!["stand", "water"].every(id => reminders.some(r => r.id === id))) throw new Error("默认提醒可关闭，不能删除");
   return { reminders };
+}
+/** Retired artwork must not silently reuse a new image with the same numeric ID. */
+export function restoreSettings(value: unknown, retiredArtwork = false): Settings {
+  if (!value || typeof value !== "object" || !Array.isArray((value as Settings).reminders)) return validateSettings(value);
+  const reminders = (value as Settings).reminders.map(item => {
+    if (!item || typeof item !== "object") return item;
+    const missing = typeof item.background === "string" && !BACKGROUND_OPTIONS.some(option => option.id === item.background);
+    return { ...item, background: retiredArtwork || missing ? DEFAULT_BACKGROUND : item.background };
+  });
+  return validateSettings({ reminders });
 }
 /** Migrate the original two-timer settings without changing the user's intervals or mute preference. */
 export function migrateLegacySettings(value: unknown): Settings {

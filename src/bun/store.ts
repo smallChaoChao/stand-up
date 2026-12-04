@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, chmodSync } from "node:fs";
 import { join } from "node:path";
-import { defaultSettings, emptyStats, localDate, validateSettings, migrateLegacySettings } from "../shared/model";
+import { defaultSettings, emptyStats, localDate, validateSettings, migrateLegacySettings, restoreSettings } from "../shared/model";
 import type { Settings, DailyStats } from "../shared/model";
 
 interface DiskState { version: number; settings: unknown; stats: DailyStats }
@@ -15,8 +15,8 @@ export class Store {
     if (!existsSync(this.path)) return;
     try {
       const data: DiskState = JSON.parse(readFileSync(this.path, "utf8"));
-      if (data.version !== 1 && data.version !== 2) throw new Error("不支持的配置版本");
-      this.settings = data.version === 1 ? migrateLegacySettings(data.settings) : validateSettings(data.settings);
+      if (![1, 2, 3].includes(data.version)) throw new Error("不支持的配置版本");
+      this.settings = data.version === 1 ? migrateLegacySettings(data.settings) : restoreSettings(data.settings, data.version === 2);
       const s = data.stats;
       if (s && s.date === localDate() && [s.total, s.stand, s.water].every(v => Number.isSafeInteger(v) && v >= 0))
         this.stats = { date: s.date, total: s.total, stand: s.stand, water: s.water };
@@ -28,7 +28,7 @@ export class Store {
   }
   private persist(settings = this.settings, stats = this.stats) {
     const temp = `${this.path}.tmp`;
-    writeFileSync(temp, JSON.stringify({ version: 2, settings, stats }, null, 2) + "\n", { mode: 0o600 });
+    writeFileSync(temp, JSON.stringify({ version: 3, settings, stats }, null, 2) + "\n", { mode: 0o600 });
     chmodSync(temp, 0o600);
     renameSync(temp, this.path);
   }

@@ -1,45 +1,219 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StandUp</title><link rel="stylesheet" href="index.css"></head>
-<body>
-  <div class="titlebar" aria-hidden="true"></div>
-  <main>
-    <header class="page-head">
-      <h1>提醒</h1>
-      <div class="header-actions"><span id="run-state" class="status">运行中</span><button id="pause-btn" class="button subtle" type="button">暂停</button></div>
-    </header>
-    <div id="error-banner" class="error" role="alert" hidden></div>
-    <section class="next-reminder" aria-label="下一次提醒">
-      <div class="next-label"><span class="eyebrow">下一次提醒</span><h2 id="next-title">起立</h2></div>
-      <div id="countdown" class="countdown" aria-label="剩余时间">45:00</div>
-    </section>
-    <section id="reminder-list" class="reminder-list" aria-label="提醒列表"></section>
-    <button id="add-reminder" class="add-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>添加提醒</button>
-  </main>
-  <dialog id="reminder-dialog" aria-labelledby="dialog-title">
-    <form id="reminder-form" novalidate>
-      <header class="dialog-head"><h2 id="dialog-title">起立设置</h2><button id="close-dialog" class="icon-button" type="button" aria-label="关闭设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"></path></svg></button></header>
-      <div class="settings-tabs" role="tablist" aria-label="提醒设置">
-        <button id="details-tab" type="button" role="tab" aria-selected="true" aria-controls="details-panel">提醒设置</button>
-        <button id="pictures-tab" type="button" role="tab" aria-selected="false" aria-controls="pictures-panel" tabindex="-1">提醒图片</button>
-      </div>
-      <div class="dialog-content">
-        <div id="dialog-error" class="error" role="alert" hidden></div>
-        <section id="details-panel" class="settings-panel" role="tabpanel" aria-labelledby="details-tab">
-        <div id="custom-fields" class="custom-fields" hidden>
-          <label class="field">名称<input id="reminder-name" type="text" maxlength="40" placeholder="例如：休息眼睛" autocomplete="off"></label>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>StandUp</title>
+    <link rel="stylesheet" href="index.css" />
+  </head>
+  <body>
+    <main>
+      <header class="page-head">
+        <h1>STAND UP</h1>
+        <div class="header-actions">
+          <span id="reminder-summary" class="section-meta"></span>
+          <span id="run-state" class="status">运行中</span>
+          <button id="pause-btn" class="ghost" type="button">暂停</button>
         </div>
-        <fieldset><legend>提醒间隔</legend><div class="number-line"><input id="interval-range" type="range" min="1" max="180" value="45" aria-label="提醒间隔滑块"><div class="number-input"><input id="interval-number" type="number" min="1" max="1440" step="1" value="45" aria-label="提醒间隔"><span>分钟</span></div></div></fieldset>
-        <fieldset><legend>持续时间</legend><div class="duration-options" id="duration-presets"><button type="button" data-duration="5">5 秒</button><button type="button" data-duration="10">10 秒</button><button type="button" data-duration="20">20 秒</button><button type="button" data-duration="30">30 秒</button><div class="number-input"><input id="duration-number" type="number" min="1" max="300" step="1" value="10" aria-label="提醒持续时间"><span>秒</span></div></div></fieldset>
-        <fieldset><legend>音效</legend><div id="sound-options" class="sound-options"></div></fieldset>
-        </section>
-        <section id="pictures-panel" role="tabpanel" aria-labelledby="pictures-tab" hidden>
-          <div id="background-options" class="background-options" role="radiogroup" aria-label="提醒图片"></div>
-        </section>
-      </div>
-      <footer class="dialog-footer"><button id="delete-reminder" class="button danger" type="button" hidden>删除提醒</button><div class="form-actions"><button id="cancel-settings" class="button" type="button">取消</button><button id="save-settings" class="button primary" type="submit">保存</button></div></footer>
-    </form>
-  </dialog>
-  <script type="module" src="index.js"></script>
-</body>
+      </header>
+      <div id="error-banner" class="error" role="alert" hidden></div>
+      <section class="now" aria-label="下一次提醒">
+        <div class="now-copy">
+          <span class="eyebrow">下一次提醒</span>
+          <h2 id="next-title">起立</h2>
+          <span id="next-note" class="now-note"></span>
+        </div>
+        <div id="countdown" class="countdown" aria-label="剩余时间">45:00</div>
+      </section>
+      <div class="section-head"><h3>全部提醒</h3></div>
+      <section
+        id="reminder-list"
+        class="reminder-list"
+        aria-label="提醒列表"
+      ></section>
+      <button id="add-reminder" class="add-row" type="button">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M8 3v10M3 8h10"></path></svg
+        >添加提醒
+      </button>
+      <footer class="app-foot">
+        <span class="reminder-hint">全屏提醒时，键盘空格或鼠标点击可立即退出提醒</span><span>STAND UP</span>
+      </footer>
+    </main>
+    <dialog id="reminder-dialog" aria-labelledby="dialog-title">
+      <form id="reminder-form" novalidate>
+        <header class="dialog-head">
+          <div>
+            <span class="eyebrow">提醒设置</span>
+            <h2 id="dialog-title">起立</h2>
+          </div>
+          <button
+            id="close-dialog"
+            class="icon-button"
+            type="button"
+            aria-label="关闭设置"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="m4 4 8 8M4 12 12 4"></path>
+            </svg>
+          </button>
+        </header>
+        <div class="settings-tabs" role="tablist" aria-label="提醒设置">
+          <button
+            id="details-tab"
+            type="button"
+            role="tab"
+            aria-selected="true"
+            aria-controls="details-panel"
+          >
+            节奏与音效
+          </button>
+          <button
+            id="pictures-tab"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            aria-controls="pictures-panel"
+            tabindex="-1"
+          >
+            提醒画面
+          </button>
+        </div>
+        <div class="dialog-content">
+          <div id="dialog-error" class="error" role="alert" hidden></div>
+          <section
+            id="details-panel"
+            class="settings-panel"
+            role="tabpanel"
+            aria-labelledby="details-tab"
+          >
+            <div id="custom-fields" class="custom-fields" hidden>
+              <label class="field"
+                ><span>名称</span
+                ><input
+                  id="reminder-name"
+                  type="text"
+                  maxlength="40"
+                  placeholder="例如：休息眼睛"
+                  autocomplete="off"
+              /></label>
+            </div>
+            <fieldset>
+              <legend>提醒间隔</legend>
+              <div class="number-line">
+                <input
+                  id="interval-range"
+                  type="range"
+                  min="1"
+                  max="180"
+                  value="45"
+                  aria-label="提醒间隔滑块"
+                />
+                <div class="number-input">
+                  <input
+                    id="interval-number"
+                    type="number"
+                    min="1"
+                    max="1440"
+                    step="1"
+                    value="45"
+                    aria-label="提醒间隔"
+                  /><span>分钟</span>
+                </div>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>持续时间</legend>
+              <div class="duration-options" id="duration-presets">
+                <button type="button" data-duration="5">5 秒</button
+                ><button type="button" data-duration="10">10 秒</button
+                ><button type="button" data-duration="20">20 秒</button
+                ><button type="button" data-duration="30">30 秒</button>
+                <div class="number-input">
+                  <input
+                    id="duration-number"
+                    type="number"
+                    min="1"
+                    max="300"
+                    step="1"
+                    value="10"
+                    aria-label="提醒持续时间"
+                  /><span>秒</span>
+                </div>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>音效</legend>
+              <div id="sound-options" class="sound-options"></div>
+            </fieldset>
+          </section>
+          <section
+            id="pictures-panel"
+            role="tabpanel"
+            aria-labelledby="pictures-tab"
+            hidden
+          >
+            <div
+              id="background-options"
+              class="background-options"
+              role="radiogroup"
+              aria-label="提醒画面"
+            ></div>
+          </section>
+        </div>
+        <footer class="dialog-footer">
+          <button id="delete-reminder" class="delete-link" type="button" hidden>
+            删除提醒
+          </button>
+          <div class="form-actions">
+            <button id="cancel-settings" class="ghost" type="button">
+              取消</button
+            ><button id="save-settings" class="solid" type="submit">
+              保存
+            </button>
+          </div>
+        </footer>
+      </form>
+    </dialog>
+    <dialog
+      id="image-preview"
+      class="image-preview"
+      aria-labelledby="preview-title"
+      tabindex="-1"
+    >
+      <figure class="preview-figure">
+        <button
+          id="preview-previous"
+          class="preview-nav previous"
+          type="button"
+          aria-label="上一张"
+        >
+          ‹
+        </button>
+        <div class="preview-stage">
+          <img id="preview-image" alt="" />
+          <span id="preview-status" role="status" hidden></span>
+        </div>
+        <button
+          id="preview-next"
+          class="preview-nav next"
+          type="button"
+          aria-label="下一张"
+        >
+          ›
+        </button>
+        <figcaption class="preview-caption">
+          <span id="preview-title"></span>
+          <span id="preview-note">← → 切换 · 空格关闭</span>
+        </figcaption>
+      </figure>
+      <footer class="preview-actions">
+        <button id="preview-close" class="ghost" type="button">关闭</button>
+        <button id="preview-use" class="solid" type="button">
+          设为提醒画面
+        </button>
+      </footer>
+    </dialog>
+    <script type="module" src="index.js"></script>
+  </body>
 </html>

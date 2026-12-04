@@ -47,9 +47,18 @@ function remind(id = "stand", durationSec = 10): ReminderDefinition {
   return { ...defaultSettings().reminders[0]!, id, durationSec };
 }
 describe("Reminder window lifecycle", () => {
-  test("any native key closes all display windows", () => {
+  test("non-Space native keys and repeated Space never dismiss reminder windows", () => {
     windows.show(remind(), true); readyAll();
-    FakeWindow.windows[0]!.handlers.get("keyDown")!({ data: { keyCode: 0 } });
+    const handler = FakeWindow.windows[0]!.handlers.get("keyDown")!;
+    for (const keyCode of [0, 36, 48, 53, 123, 124]) handler({ data: { keyCode, isRepeat: false } });
+    handler({ data: { keyCode: 49, isRepeat: true } });
+    expect(FakeWindow.windows.every(win => !win.closed && win.visible)).toBeTrue();
+  });
+  test("Space dismissal request closes all display windows", () => {
+    windows.show(remind(), true); readyAll();
+    const win = FakeWindow.windows[0]!;
+    const session = win.rpc.handlers.requests.getReminder() as { id: string };
+    expect(win.rpc.handlers.requests.dismiss({ id: session.id })).toBeTrue();
     expect(FakeWindow.windows.every(win => win.closed)).toBeTrue();
   });
   test("automatically closes image reminders after their duration without a web countdown", async () => {

@@ -1,19 +1,20 @@
 {
   "name": "stand-up",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "private": true,
   "description": "A local-first macOS movement and hydration reminder built with Electrobun",
   "scripts": {
-    "generate:assets": "python3 scripts/generate-assets.py && node scripts/generate-icons.cjs && python3 scripts/generate-previews.py",
+    "generate:assets": "python3 scripts/generate-assets.py && node scripts/generate-icons.cjs && bun run generate:backgrounds",
+    "generate:backgrounds": "bun scripts/background-catalog.ts",
     "generate:icons": "node scripts/generate-icons.cjs",
     "dev": "hutch run dev",
     "start": "hutch run start",
     "build": "hutch run build",
     "typecheck": "tsc --noEmit",
-    "test": "bun test tests/core.test.ts tests/reminder.test.ts",
+    "test": "bun run generate:backgrounds && bun test tests/core.test.ts tests/reminder.test.ts tests/backgrounds.test.ts tests/icon.test.ts",
     "test:e2e": "node tests/e2e/verify-ui.cjs",
     "test:native": "node scripts/test-native.cjs",
-    "check": "bun run typecheck && bun run test"
+    "check": "bun run generate:backgrounds && bun run typecheck && bun run test"
   },
   "devDependencies": {
     "@types/bun": "1.4.0",
