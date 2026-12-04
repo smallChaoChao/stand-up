@@ -24,4 +24,6 @@ export default {
     win: { bundleCEF: false },
   },
   runtime: { exitOnLastWindowClosed: false, rpcTransport: "native" },
+  // Bind the existing artwork before signing/packaging; do not rely on an implicit icon name.
+  scripts: { postWrap: "scripts/standup-icon-bundle.cjs" },
 } satisfies ElectrobunConfig;

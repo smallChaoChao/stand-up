@@ -2,6 +2,8 @@
 
 基于 Electrobun 2.0.8 的 macOS 健康提醒应用。菜单栏显示原生文字 **ST**，菜单保持「设置」「暂停 / 继续」「退出」。现有 StandUP App 字标保留。关闭设置窗口后，提醒仍在后台运行。
 
+产品介绍一图流：[核心功能与三步使用说明](docs/standup-guide.png)。
+
 ## 使用
 
 - 默认提供起立和喝水两个提醒，间隔分别为 45 和 60 分钟，可分别开启或关闭。
@@ -57,6 +59,8 @@ bun run build                       # 生产 .app、DMG 和更新归档
 ```
 
 项目锁定 Electrobun 2.0.8。生产 App 在 `build/stable-macos-arm64/StandUp.app`，DMG 在 `artifacts/macos-arm64-StandUp.dmg`。未配置 Apple Developer ID 签名和公证。Linux 环境可验证编译、资源打包与模拟桥接 UI，不能替代 macOS 安装、窗口拖动和 WKWebView 实测。
+
+macOS `postWrap` 钩子将现有 iconset 的 PNG 原样封装为 `Contents/Resources/StandUp.icns`，显式写入并校验 `Info.plist` 的 `CFBundleIconFile`，在签名和生成安装包前执行。原字标与配色不重绘；图标文件缺失、尺寸不合法或绑定失败会中止构建。`tests/icon.test.ts` 验证封装字节、尺寸和绑定逻辑，真实 Finder / Dock 显示仍需在 macOS 重新构建安装后确认。
 
 UI 测试使用 Playwright 和模拟 Electrobun RPC，自动发现开发产物并优先使用本机 Google Chrome。`PLAYWRIGHT_CHROMIUM` 可指定浏览器；`E2E_APP_ROOT` 可指定解压后的生产应用 `Contents/Resources/app`。截图保存在 `tests/e2e/screenshots/`。
 

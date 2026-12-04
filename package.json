@@ -11,7 +11,7 @@
     "start": "hutch run start",
     "build": "hutch run build",
     "typecheck": "tsc --noEmit",
-    "test": "bun run generate:backgrounds && bun test tests/core.test.ts tests/reminder.test.ts tests/backgrounds.test.ts",
+    "test": "bun run generate:backgrounds && bun test tests/core.test.ts tests/reminder.test.ts tests/backgrounds.test.ts tests/icon.test.ts",
     "test:e2e": "node tests/e2e/verify-ui.cjs",
     "test:native": "node scripts/test-native.cjs",
     "check": "bun run generate:backgrounds && bun run typecheck && bun run test"
