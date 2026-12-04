@@ -32,7 +32,10 @@ let busy = false;
 let loaded = false;
 let settingsFingerprint = "";
 let returnFocus: HTMLElement | null = null;
+let previewIndex = -1;
+let previewReturnFocus: HTMLElement | null = null;
 const dialog = el<HTMLDialogElement>("reminder-dialog");
+const previewDialog = el<HTMLDialogElement>("image-preview");
 const rpc = Electroview.defineRPC<ConsoleRPC>({
   maxRequestTime: 10000,
   handlers: {
@@ -258,7 +261,6 @@ function chooseBackground(id: string) {
 function renderBackgroundOptions() {
   const container = el("background-options");
   container.replaceChildren();
-  el("background-count").textContent = String(BACKGROUND_OPTIONS.length);
   for (const option of BACKGROUND_OPTIONS) {
     const button = makeButton("", "background-option", () =>
       chooseBackground(option.id),
@@ -271,6 +273,7 @@ function renderBackgroundOptions() {
     image.alt = "";
     image.loading = "lazy";
     image.decoding = "async";
+    button.addEventListener("dblclick", () => openPreview(option.id));
     const caption = document.createElement("span");
     caption.className = "background-caption";
     caption.textContent = option.label;
@@ -284,8 +287,26 @@ function renderBackgroundOptions() {
     const meta = document.createElement("span");
     meta.append(caption, poem);
     button.append(image, meta, check);
-    container.append(button);
+    button.title = "双击或按空格预览";
+    button.setAttribute("aria-keyshortcuts", "Space");
+    const card = document.createElement("div");
+    card.className = "background-card";
+    const expand = makeButton("", "background-expand", () =>
+      openPreview(option.id),
+    );
+    expand.setAttribute("aria-label", "放大预览：" + option.label);
+    expand.title = "放大预览";
+    expand.innerHTML =
+      '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3H3v3m7-3h3v3M3 10v3h3m7-3v3h-3"></path></svg>';
+    card.append(button, expand);
+    container.append(card);
     button.addEventListener("keydown", (event) => {
+      // Space opens Quick Look; arrows move selection while keeping focus visible.
+      if (event.key === " " || event.key === "Spacebar") {
+        event.preventDefault();
+        if (!event.repeat) openPreview(option.id);
+        return;
+      }
       const move =
         event.key === "ArrowRight" || event.key === "ArrowDown"
           ? 1
@@ -311,6 +332,92 @@ function renderBackgroundOptions() {
   }
   chooseBackground(editing?.background ?? DEFAULT_BACKGROUND);
 }
+el<HTMLImageElement>("preview-image").addEventListener("load", () => {
+  el("preview-image").hidden = false;
+  el("preview-status").hidden = true;
+});
+el<HTMLImageElement>("preview-image").addEventListener("error", () => {
+  el("preview-image").hidden = true;
+  el("preview-status").hidden = false;
+  el("preview-status").textContent = "图片无法加载";
+});
+function showPreview(index: number) {
+  if (index < 0 || index >= BACKGROUND_OPTIONS.length) return;
+  previewIndex = index;
+  const option = BACKGROUND_OPTIONS[index]!;
+  const image = el<HTMLImageElement>("preview-image");
+  image.hidden = true;
+  el("preview-status").hidden = false;
+  el("preview-status").textContent = "正在加载…";
+  image.src = backgroundImage(option.id);
+  if (image.complete && image.naturalWidth > 0) {
+    image.hidden = false;
+    el("preview-status").hidden = true;
+  }
+  image.alt = option.poem ? option.label + "：" + option.poem : option.label;
+  el("preview-title").textContent =
+    String(index + 1) +
+    " / " +
+    String(BACKGROUND_OPTIONS.length) +
+    " · " +
+    option.label;
+  el<HTMLButtonElement>("preview-use").textContent =
+    editing?.background === option.id ? "已选择" : "设为提醒画面";
+}
+function openPreview(id: string) {
+  const index = BACKGROUND_OPTIONS.findIndex((option) => option.id === id);
+  if (index < 0 || busy || !loaded || !dialog.open) return;
+  previewReturnFocus = document.activeElement as HTMLElement;
+  showPreview(index);
+  if (!previewDialog.open) previewDialog.showModal();
+  previewDialog.focus();
+}
+function closePreview() {
+  if (!previewDialog.open) return;
+  previewDialog.close();
+  previewIndex = -1;
+  if (previewReturnFocus?.isConnected) previewReturnFocus.focus();
+}
+function previewStep(delta: number) {
+  if (previewIndex < 0) return;
+  const next =
+    (previewIndex + delta + BACKGROUND_OPTIONS.length) %
+    BACKGROUND_OPTIONS.length;
+  showPreview(next);
+}
+el("preview-previous").addEventListener("click", () => previewStep(-1));
+el("preview-next").addEventListener("click", () => previewStep(1));
+el("preview-close").addEventListener("click", closePreview);
+el("preview-use").addEventListener("click", () => {
+  if (previewIndex < 0) return;
+  chooseBackground(BACKGROUND_OPTIONS[previewIndex]!.id);
+  closePreview();
+});
+previewDialog.addEventListener("click", (event) => {
+  if (event.target !== previewDialog) return;
+  const rect = previewDialog.getBoundingClientRect();
+  if (
+    event.clientX < rect.left ||
+    event.clientX > rect.right ||
+    event.clientY < rect.top ||
+    event.clientY > rect.bottom
+  )
+    closePreview();
+});
+previewDialog.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  closePreview();
+});
+previewDialog.addEventListener("keydown", (event) => {
+  if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+    event.preventDefault();
+    previewStep(event.key === "ArrowRight" ? 1 : -1);
+  } else if (event.key === " " || event.key === "Spacebar") {
+    // Quick Look convention: Space closes the preview. Held keys must not re-trigger.
+    event.preventDefault();
+    if (!event.repeat) closePreview();
+  }
+});
 function switchSettingsTab(pictures: boolean) {
   el("details-panel").hidden = pictures;
   el("pictures-panel").hidden = !pictures;
@@ -375,6 +482,7 @@ function openEditor(id?: string) {
   (custom ? el("reminder-name") : el("interval-number")).focus();
 }
 function closeEditor() {
+  closePreview();
   dialog.close();
   editing = null;
   void rpc.request.stopPreview().catch(() => {});

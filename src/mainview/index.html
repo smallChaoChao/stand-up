@@ -36,9 +36,7 @@
           <path d="M8 3v10M3 8h10"></path></svg
         >添加提醒
       </button>
-      <footer class="app-foot">
-        <span>点击任意位置或按任意键关闭提醒</span><span>STAND UP</span>
-      </footer>
+      <footer class="app-foot"><span>STAND UP</span></footer>
     </main>
     <dialog id="reminder-dialog" aria-labelledby="dialog-title">
       <form id="reminder-form" novalidate>
@@ -153,10 +151,6 @@
             aria-labelledby="pictures-tab"
             hidden
           >
-            <div class="gallery-note">
-              共 <b id="background-count">0</b> 张画面。新增图片放入
-              <code>assets/bg</code> 后重新编译即可，无需改代码或尺寸。
-            </div>
             <div
               id="background-options"
               class="background-options"
@@ -178,6 +172,45 @@
           </div>
         </footer>
       </form>
+    </dialog>
+    <dialog
+      id="image-preview"
+      class="image-preview"
+      aria-labelledby="preview-title"
+      tabindex="-1"
+    >
+      <figure class="preview-figure">
+        <button
+          id="preview-previous"
+          class="preview-nav previous"
+          type="button"
+          aria-label="上一张"
+        >
+          ‹
+        </button>
+        <div class="preview-stage">
+          <img id="preview-image" alt="" />
+          <span id="preview-status" role="status" hidden></span>
+        </div>
+        <button
+          id="preview-next"
+          class="preview-nav next"
+          type="button"
+          aria-label="下一张"
+        >
+          ›
+        </button>
+        <figcaption class="preview-caption">
+          <span id="preview-title"></span>
+          <span id="preview-note">← → 切换 · 空格关闭</span>
+        </figcaption>
+      </figure>
+      <footer class="preview-actions">
+        <button id="preview-close" class="ghost" type="button">关闭</button>
+        <button id="preview-use" class="solid" type="button">
+          设为提醒画面
+        </button>
+      </footer>
     </dialog>
     <script type="module" src="index.js"></script>
   </body>
