@@ -86,6 +86,62 @@ describe("Scheduler", () => {
     scheduler.toggle(start + 100000);
     expect(tickTo(scheduler, start + 100000, start + 160000)).toEqual(["eyes"]);
   });
+  test("reset restarts only the target timer and waits a full interval before firing", () => {
+    const value = settings(1, 2), original = structuredClone(value), scheduler = new Scheduler(value, 0);
+    tickTo(scheduler, 0, 30000); scheduler.reset("stand", 30000);
+    expect(scheduler.remaining(30000)).toEqual({ stand: 60, water: 90 });
+    expect(scheduler.running).toBeTrue(); expect(value).toEqual(original);
+    expect(tickTo(scheduler, 30000, 60000)).toBeNull();
+    expect(scheduler.remaining(60000)).toEqual({ stand: 30, water: 60 });
+    expect(tickTo(scheduler, 60000, 90000)).toEqual(["stand"]);
+    expect(tickTo(scheduler, 90000, 120000)).toEqual(["water"]);
+  });
+  test("reset uses the latest saved interval and works repeatedly for custom reminders", () => {
+    const value = settings(3, 4); value.reminders.push(custom({ intervalMin: 1 }));
+    const scheduler = new Scheduler(value, 0); tickTo(scheduler, 0, 20000);
+    value.reminders[2]!.intervalMin = 2; scheduler.update(value, 20000);
+    tickTo(scheduler, 20000, 30000); scheduler.reset("eyes", 30000);
+    expect(scheduler.remaining(30000)).toEqual({ stand: 150, water: 210, eyes: 120 });
+    tickTo(scheduler, 30000, 40000); scheduler.reset("eyes", 40000);
+    expect(scheduler.remaining(40000)).toEqual({ stand: 140, water: 200, eyes: 120 });
+    expect(tickTo(scheduler, 40000, 155000)).toBeNull();
+    expect(tickTo(scheduler, 155000, 160000)).toEqual(["eyes"]);
+  });
+  test("reset while paused replaces only the target frozen time without resuming", () => {
+    const scheduler = new Scheduler(settings(1, 2), 0);
+    tickTo(scheduler, 0, 30000); scheduler.toggle(30000); scheduler.reset("stand", 45000);
+    expect(scheduler.running).toBeFalse();
+    expect(scheduler.remaining(100000)).toEqual({ stand: 60, water: 90 });
+    expect(tickTo(scheduler, 30000, 100000)).toBeNull();
+    scheduler.toggle(100000);
+    expect(tickTo(scheduler, 100000, 155000)).toBeNull();
+    expect(tickTo(scheduler, 155000, 160000)).toEqual(["stand"]);
+    expect(scheduler.remaining(160000).water).toBe(30);
+  });
+  test("reset does not enable a disabled reminder", () => {
+    const value = settings(1, 3); value.reminders[0]!.enabled = false;
+    const scheduler = new Scheduler(value, 0); tickTo(scheduler, 0, 30000);
+    scheduler.reset("stand", 30000);
+    expect(scheduler.remaining(30000)).toEqual({ stand: null, water: 150 });
+    expect(value.reminders[0]!.enabled).toBeFalse();
+    expect(tickTo(scheduler, 30000, 120000)).toBeNull();
+    value.reminders[0]!.enabled = true; scheduler.update(value, 120000);
+    expect(scheduler.remaining(120000).stand).toBe(60);
+    expect(tickTo(scheduler, 120000, 180000)).toEqual(["stand", "water"]);
+  });
+  test("reset rejects unknown or deleted IDs without altering other timers", () => {
+    const value = settings(); value.reminders.push(custom());
+    const scheduler = new Scheduler(value, 0); value.reminders.pop(); scheduler.update(value, 20000);
+    const before = scheduler.remaining(20000);
+    for (const id of ["missing", "eyes"]) expect(() => scheduler.reset(id, 20000)).toThrow("提醒不存在");
+    expect(scheduler.remaining(20000)).toEqual(before); expect(scheduler.running).toBeTrue();
+  });
+  test("reset leaves global sleep detection intact for all timers", () => {
+    const scheduler = new Scheduler(settings(1, 2), 0);
+    scheduler.tick(5000); scheduler.reset("stand", 60000);
+    expect(scheduler.tick(60000)).toBeNull();
+    expect(scheduler.remaining(60000)).toEqual({ stand: 60, water: 120 });
+  });
 });
 describe("Settings validation", () => {
   test("older per-item settings migrate to an image without losing their intervals", () => {

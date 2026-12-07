@@ -65,6 +65,12 @@ function bridge({ mode, reminderId = "stand", background }) {
           for (const r of state.settings.reminders) state.remaining[r.id] = r.enabled ? r.intervalMin * 60 : null;
           payload = state; break;
         case "togglePause": state.running = !state.running; payload = state; break;
+        case "resetReminder": {
+          const target = state.settings.reminders.find(r => r.id === p.params.id);
+          if (!target) throw new Error("提醒不存在");
+          state.remaining[target.id] = target.enabled ? target.intervalMin * 60 : null;
+          payload = state; break;
+        }
         case "testReminder": case "previewSound": case "stopPreview": case "dismiss": case "loadFailed": payload = true; break;
         case "getReminder": payload = session; break;
         case "ready": payload = true; break;
@@ -268,6 +274,55 @@ async function assertNoHorizontalOverflow(page) {
     assert.equal(await page.evaluate(() => window.testRequests.filter(r => r.method === "testReminder").length), 3);
     passed.push("immediate reminder on every row");
 
+    const beforeReset = await page.evaluate(() => ({
+      settings: structuredClone(window.testHost.state.settings), stats: structuredClone(window.testHost.state.stats),
+      saves: window.testRequests.filter(r => r.method === "saveSettings").length,
+      immediate: window.testRequests.filter(r => r.method === "testReminder").length,
+    }));
+    for (const name of ["起立", "喝水", "休息眼睛"]) {
+      const row = page.locator(".reminder-row").filter({ has: page.getByRole("heading", { name, exact: true }) });
+      assert.deepEqual(await row.locator(".button").allTextContents(), ["立即提醒", "重置时间", "设置"]);
+      await page.evaluate(title => {
+        const target = window.testHost.state.settings.reminders.find(r => r.title === title);
+        for (const item of window.testHost.state.settings.reminders) window.testHost.state.remaining[item.id] = item.id === target.id ? 5 : 120;
+        window.testHost.broadcast();
+      }, name);
+      await page.waitForFunction(title => document.getElementById("next-title").textContent === title && document.getElementById("countdown").textContent === "00:05", name);
+      const reset = row.getByRole("button", { name: "重置时间：" + name, exact: true });
+      await reset.focus(); await page.keyboard.press("Enter");
+      await page.waitForFunction(() => !document.querySelector(".reset-time").disabled);
+      assert.equal(await page.locator("#countdown").innerText(), "02:00");
+      const result = await page.evaluate(title => {
+        const target = window.testHost.state.settings.reminders.find(r => r.title === title);
+        return { interval: target.intervalMin * 60, remaining: window.testHost.state.remaining[target.id],
+          others: window.testHost.state.settings.reminders.filter(r => r.id !== target.id).map(r => window.testHost.state.remaining[r.id]) };
+      }, name);
+      assert.equal(result.remaining, result.interval); assert.deepEqual(result.others, [120, 120]);
+      assert.equal(await reset.evaluate(e => e === document.activeElement), true);
+    }
+    assert.equal(await page.evaluate(() => window.testRequests.filter(r => r.method === "resetReminder").length), 3);
+    await page.getByRole("button", { name: "暂停", exact: true }).click();
+    await page.getByRole("button", { name: "继续", exact: true }).waitFor();
+    await page.evaluate(() => { window.testHost.state.remaining.stand = 5; window.testHost.broadcast(); });
+    await page.getByRole("button", { name: "重置时间：起立", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector(".reset-time").disabled);
+    assert.equal(await page.locator("#run-state").innerText(), "已暂停");
+    assert.equal(await page.evaluate(() => window.testHost.state.remaining.stand), 1800);
+    await page.getByRole("button", { name: "继续", exact: true }).click();
+    await page.getByRole("button", { name: "暂停", exact: true }).waitFor();
+    assert.deepEqual(await page.evaluate(() => ({ settings: window.testHost.state.settings, stats: window.testHost.state.stats,
+      saves: window.testRequests.filter(r => r.method === "saveSettings").length,
+      immediate: window.testRequests.filter(r => r.method === "testReminder").length })), beforeReset);
+    await page.getByRole("switch", { name: "关闭起立提醒" }).click();
+    await page.getByRole("switch", { name: "开启起立提醒" }).waitFor();
+    await page.getByRole("button", { name: "重置时间：起立", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector(".reset-time").disabled);
+    assert.equal(await page.evaluate(() => window.testHost.state.remaining.stand), null);
+    assert.equal(await page.getByRole("switch", { name: "开启起立提醒" }).getAttribute("aria-checked"), "false");
+    await page.getByRole("switch", { name: "开启起立提醒" }).click();
+    await page.getByRole("switch", { name: "关闭起立提醒" }).waitFor();
+    passed.push("reset on every row, exact action order, returned countdown, keyboard focus, independent timers, unchanged settings/stats and pause/enable status");
+
     await page.getByRole("button", { name: "设置：休息眼睛", exact: true }).click();
     await page.locator("#duration-number").fill("0"); await page.getByRole("button", { name: "保存", exact: true }).click();
     assert.match(await page.locator("#dialog-error").innerText(), /1–300/);
@@ -278,8 +333,17 @@ async function assertNoHorizontalOverflow(page) {
     await page.waitForFunction(() => !document.getElementById("reminder-dialog").open);
     passed.push("invalid values do not save and Escape dismisses editor");
 
-    await page.setViewportSize({ width: 560, height: 700 }); await assertNoHorizontalOverflow(page);
-    await page.screenshot({ path: path.join(screenshotDir, "compact.png") });
+    for (const width of [920, 740, 560, 420, 320]) {
+      await page.setViewportSize({ width, height: 700 }); await assertNoHorizontalOverflow(page);
+      assert.equal(await page.locator("main").evaluate(e => e.scrollWidth <= e.clientWidth), true);
+      assert.equal(await page.locator(".row-actions").evaluateAll(rows => rows.every(row => {
+        const boxes = [...row.children].map(e => e.getBoundingClientRect());
+        return boxes.every((box, i) => box.left >= 0 && box.right <= innerWidth && (!i || boxes[i - 1].right <= box.left));
+      })), true);
+      await page.getByRole("button", { name: "重置时间：休息眼睛", exact: true }).click();
+      await page.waitForFunction(() => !document.querySelector(".reset-time").disabled);
+      if (width === 560) await page.screenshot({ path: path.join(screenshotDir, "compact.png") });
+    }
     await page.setViewportSize({ width: 920, height: 700 });
     await page.getByRole("button", { name: "设置：休息眼睛", exact: true }).click();
     await page.getByRole("button", { name: "删除提醒", exact: true }).click();

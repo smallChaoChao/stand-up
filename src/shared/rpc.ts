@@ -6,6 +6,7 @@ export type ConsoleRPC = {
       saveSettings: { params: Settings; response: Snapshot };
       togglePause: { params: undefined; response: Snapshot };
       testReminder: { params: { id: string }; response: boolean };
+      resetReminder: { params: { id: string }; response: Snapshot };
       previewSound: { params: { sound: SoundId }; response: boolean };
       stopPreview: { params: undefined; response: boolean };
     };

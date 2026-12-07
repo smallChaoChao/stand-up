@@ -120,11 +120,22 @@ function renderList() {
         }),
     );
     now.setAttribute("aria-label", "立即提醒：" + reminder.title);
+    const reset = makeButton(
+      "重置时间",
+      "button reset-time",
+      () =>
+        void action(async () => {
+          state = await rpc.request.resetReminder({ id: reminder.id });
+          render();
+        }),
+    );
+    reset.setAttribute("aria-label", "重置时间：" + reminder.title);
+    reset.title = "按已设置的间隔重新计时，不改变暂停或开关状态";
     const settings = makeButton("设置", "button row-settings", () =>
       openEditor(reminder.id),
     );
     settings.setAttribute("aria-label", "设置：" + reminder.title);
-    actions.append(toggle, now, settings);
+    actions.append(toggle, now, reset, settings);
     row.append(icon, info, actions);
     list.append(row);
   }

@@ -47,6 +47,11 @@ function openMain() {
       preview.stop(); runtimeError = null;
       return reminders.show(reminder, true);
     },
+    resetReminder: ({ id }) => {
+      if (!store.settings.reminders.some(r => r.id === id)) throw new Error("提醒不存在");
+      scheduler.reset(id);
+      broadcast(); return snapshot();
+    },
     previewSound: ({ sound: value }) => { runtimeError = null; return preview.play(value); },
     stopPreview: () => { preview.stop(); return true; },
   } } });

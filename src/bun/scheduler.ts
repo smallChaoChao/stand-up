@@ -30,6 +30,13 @@ export class Scheduler {
       timer.enabled = r.enabled;
     }
   }
+  reset(id: string, now = Date.now()) {
+    const timer = this.timers.get(id);
+    if (!timer) throw new Error("提醒不存在");
+    const interval = timer.intervalMin * 60000;
+    timer.due = now + interval;
+    timer.paused = interval;
+  }
   tick(now = Date.now()): string[] | null {
     const gap = now - this.lastTick;
     this.lastTick = now;
