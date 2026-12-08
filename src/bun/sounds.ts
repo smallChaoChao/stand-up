@@ -1,19 +1,28 @@
 import { VIEWS_FOLDER } from "electrobun/main/paths";
 import { join } from "node:path";
+import { spawn, type ChildProcess } from "node:child_process";
+import { soundCommand } from "./sound-command";
 import { validateSound } from "../shared/model";
-/** Native playback supports WKWebView without autoplay permissions. */
+/** Native playback avoids webview autoplay permissions on macOS and Windows. */
 export class SoundPlayer {
-  private process: ReturnType<typeof Bun.spawn> | undefined;
+  private process: ChildProcess | undefined;
   constructor(private onError: (message: string) => void) {}
   play(value: unknown): boolean {
     const sound = validateSound(value);
     this.stop();
     if (sound === "none") return true;
-    if (process.platform !== "darwin") return false;
+    const command = soundCommand(process.platform, join(VIEWS_FOLDER, "assets", "sounds", sound + ".wav"));
+    if (!command) return false;
     try {
-      const child = Bun.spawn(["/usr/bin/afplay", join(VIEWS_FOLDER, "assets", "sounds", sound + ".wav")], { stdout: "ignore", stderr: "ignore" });
+      const child = spawn(command.command, command.args, { stdio: "ignore", windowsHide: true,
+        env: { ...process.env, ...command.env } });
       this.process = child;
-      void child.exited.then(code => {
+      child.once("error", () => {
+        if (this.process !== child) return;
+        this.process = undefined;
+        this.onError("音效播放失败，请重启应用后再试。");
+      });
+      child.once("exit", code => {
         if (this.process !== child) return;
         this.process = undefined;
         if (code !== 0) this.onError("音效播放失败，请重启应用后再试。");

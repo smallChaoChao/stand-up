@@ -189,6 +189,9 @@ function syncDisabled() {
 }
 async function action(fn: () => Promise<void>) {
   if (busy || !loaded) return;
+  // Disabling buttons while a request runs would drop the keyboard focus, so remember where it was.
+  const previous = document.activeElement as HTMLElement | null;
+  const focusKey = previous?.getAttribute("aria-label") ?? null;
   busy = true;
   syncDisabled();
   showError(null, dialog.open);
@@ -199,7 +202,19 @@ async function action(fn: () => Promise<void>) {
   } finally {
     busy = false;
     syncDisabled();
+    restoreFocus(previous, focusKey);
   }
+}
+function restoreFocus(previous: HTMLElement | null, focusKey: string | null) {
+  if (!focusKey || document.activeElement !== document.body) return;
+  const target =
+    previous?.isConnected &&
+    !(previous as HTMLButtonElement).disabled
+      ? previous
+      : (Array.from(
+          document.querySelectorAll<HTMLButtonElement>("[aria-label]"),
+        ).find((item) => item.getAttribute("aria-label") === focusKey && !item.disabled) ?? null);
+  target?.focus();
 }
 function renderSoundOptions(selected: SoundId) {
   const container = el("sound-options");

@@ -63,7 +63,9 @@ function openMain() {
   });
   mainWindow.on("close", () => { preview.stop(); mainWindow = null; });
 }
-const tray = new Tray({ title: "ST" });
+const tray = new Tray(process.platform === "darwin"
+  ? { title: "ST" }
+  : { title: "StandUp", image: "views://assets/app-icon.png", template: false });
 function updateTray() {
   tray.setMenu([
     { type: "normal", label: "设置", action: "settings" },

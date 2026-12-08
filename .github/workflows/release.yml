@@ -1,0 +1,139 @@
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: macos-arm64
+            runner: macos-15
+            arch: arm64
+          - target: macos-x64
+            runner: macos-15-intel
+            arch: x64
+          - target: win-x64
+            runner: windows-2022
+            arch: x64
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.3.3
+      - name: Verify native architecture and version
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: >-
+          node -e "if(process.arch!==process.env.EXPECTED_ARCH)throw Error('Wrong runner architecture'); const version=require('./package.json').version; if(process.env.GITHUB_REF_TYPE==='tag'&&process.env.GITHUB_REF_NAME!=='v'+version)throw Error('Tag/version mismatch'); console.log(process.platform,process.arch,version)"
+      - name: Install Hutch (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          curl -fsSL https://hutch.blackboard.sh/hutch/install.sh -o "$RUNNER_TEMP/hutch-install.sh"
+          sh "$RUNNER_TEMP/hutch-install.sh" --version 0.31.0 --no-modify-path
+          echo "$HOME/.hutch/bin" >> "$GITHUB_PATH"
+      - name: Install Hutch (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest https://hutch.blackboard.sh/hutch/install.ps1 -OutFile "$env:RUNNER_TEMP/hutch-install.ps1"
+          & "$env:RUNNER_TEMP/hutch-install.ps1" -Version 0.31.0 -NoModifyPath
+          if ($LASTEXITCODE -ne 0) { throw 'Hutch installation failed' }
+          Add-Content $env:GITHUB_PATH (Join-Path $HOME '.hutch/bin')
+      - name: Install dependencies
+        run: hutch install --frozen-lockfile
+      - name: Prepare native devkit
+        run: hutch electrobun prepare
+      - name: Check types and regression tests
+        run: bun run check
+      - name: Verify Windows icon input
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: node scripts/verify-release.cjs
+      - name: Build stable installers
+        run: hutch electrobun build --env=stable
+      - name: Validate and collect release files
+        env:
+          TARGET: ${{ matrix.target }}
+        run: >-
+          node -e "const fs=require('fs'),path=require('path');const target=process.env.TARGET;const ext=target.startsWith('macos')?'-StandUp.dmg':'-StandUp-Setup.zip';const installer=target+ext;const files=fs.readdirSync('artifacts').filter(n=>n.startsWith(target+'-')||n.startsWith('stable-'+target+'-'));if(!files.includes(installer))throw Error('Installer missing: '+installer);const out=path.join(process.env.RUNNER_TEMP,'release');fs.mkdirSync(out,{recursive:true});for(const file of files){if(!fs.statSync(path.join('artifacts',file)).isFile())continue;if(!fs.statSync(path.join('artifacts',file)).size)throw Error('Empty artifact');fs.copyFileSync(path.join('artifacts',file),path.join(out,file));console.log(file,fs.statSync(path.join(out,file)).size)}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ runner.temp }}/release/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: package.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Verify installers and generate SHA256 checksums
+        run: |
+          set -euo pipefail
+          test -s release/macos-arm64-StandUp.dmg
+          test -s release/macos-x64-StandUp.dmg
+          test -s release/win-x64-StandUp-Setup.zip
+          python3 -c "import zipfile; assert zipfile.ZipFile('release/win-x64-StandUp-Setup.zip').testzip() is None"
+          (cd release && sha256sum * > SHA256SUMS.txt)
+      - name: Publish completed release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          tag="v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; refusing to overwrite its assets"
+            exit 1
+          fi
+          cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
+          ## 中文
+          - 每个提醒项新增「重置时间」：按已保存的间隔重新计时，其他提醒、暂停状态和开关不受影响。
+          - 提供 macOS Apple Silicon、macOS Intel 与 Windows x64 原生安装包。
+          - Windows 增加原生音效播放与系统托盘图标。
+
+          安装：macOS 14+ 按芯片选择 DMG，拖入 Applications；Windows 解压整个 Setup.zip 后运行 Setup.exe，不要单独移动安装器，需安装 Microsoft Edge WebView2 Runtime。
+          本次未配置 Developer ID 签名/Apple 公证或 Windows Authenticode 签名；系统可能提示安全警告。自动构建和单元测试不替代实际设备验收。
+
+          ## English
+          - Reset any reminder countdown from its saved interval without changing other reminders, pause state or enable switches.
+          - Native macOS Apple Silicon, macOS Intel and Windows x64 installers.
+          - Windows native sound playback and system tray icon.
+
+          Installation: on macOS 14+, choose the DMG matching your CPU and drag the app into Applications. On Windows, extract the entire Setup.zip and run Setup.exe alongside its payload. Microsoft Edge WebView2 Runtime is required.
+          These builds are not Developer ID-signed/notarized or Windows Authenticode-signed. OS security warnings may appear. Automated builds and tests do not replace on-device acceptance testing.
+          NOTES
+          gh release create "$tag" release/* --target "$GITHUB_SHA" --title "StandUp $tag" --notes-file "$RUNNER_TEMP/release-notes.md" --draft
+          gh release edit "$tag" --draft=false
